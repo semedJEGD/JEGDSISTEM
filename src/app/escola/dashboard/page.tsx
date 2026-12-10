@@ -280,7 +280,7 @@ export default function EscolaDashboardPage() {
     setErroSalvarAtleta(null);
     setUltimoAtletaSalvo(null);
     setNomeCompleto(atleta.nomeCompleto);
-    setDataNascimento(atleta.dataNascimento);
+    setDataNascimento(JegdsRulesService.extrairDataISO(atleta.dataNascimento) || atleta.dataNascimento);
     setSexo(atleta.sexo);
     const atletaSemDoc = Boolean(atleta.semDocumento || atleta.documentoTipo === 'SEM_DOCUMENTO' || atleta.documentoNumero === 'SEM DOCUMENTO');
     setSemDocumento(atletaSemDoc);
@@ -1094,12 +1094,12 @@ export default function EscolaDashboardPage() {
                           {atleta.nomeCompleto}
                         </span>
                         <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 shrink-0">
-                          {atleta.categoriaCalculada} • {atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'}
+                          {JegdsRulesService.obterCategoriaAtleta(atleta)} • {atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'}
                         </span>
                       </div>
 
                       <p className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
-                        <span>Nasc: {new Date(atleta.dataNascimento).toLocaleDateString('pt-BR')}</span>
+                        <span>Nasc: {JegdsRulesService.formatarDataBR(atleta.dataNascimento)}</span>
                         <span>•</span>
                         {atleta.semDocumento || atleta.documentoTipo === 'SEM_DOCUMENTO' ? (
                           <span className="font-semibold text-amber-800 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200/80 text-[10px]">
@@ -1176,10 +1176,10 @@ export default function EscolaDashboardPage() {
                     {atletasFiltrados.map((atleta) => (
                       <tr key={atleta.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="p-3 font-semibold text-slate-900">{atleta.nomeCompleto}</td>
-                        <td className="p-3 text-slate-500">{new Date(atleta.dataNascimento).toLocaleDateString('pt-BR')}</td>
+                        <td className="p-3 text-slate-500">{JegdsRulesService.formatarDataBR(atleta.dataNascimento)}</td>
                         <td className="p-3">
                           <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[10px] border border-slate-200">
-                            {atleta.categoriaCalculada} • {atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'}
+                            {JegdsRulesService.obterCategoriaAtleta(atleta)} • {atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'}
                           </span>
                         </td>
                         <td className="p-3">

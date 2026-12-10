@@ -100,6 +100,75 @@ export const PROVAS_ATLETISMO_POR_CATEGORIA: Record<CategoriaEtariaJEGDS, string
 
 export class JegdsRulesService {
   /**
+   * Extrai a data calendário pura (YYYY-MM-DD) sem sofrer deslocamento de fuso horário
+   * (ex: evita que "2012-01-01" vire "31/12/2011" em UTC-3).
+   */
+  public static extrairDataISO(data?: Date | string | null): string {
+    if (!data) return '';
+    if (data instanceof Date) {
+      if (isNaN(data.getTime())) return '';
+      const y = data.getUTCFullYear();
+      const m = String(data.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(data.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    const raw = String(data).trim();
+    const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+      return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    }
+    const brMatch = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (brMatch) {
+      return `${brMatch[3]}-${brMatch[2]}-${brMatch[1]}`;
+    }
+    const parsed = new Date(raw);
+    if (isNaN(parsed.getTime())) return '';
+    const y = parsed.getUTCFullYear();
+    const m = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  /**
+   * Converte string/Date em Date fixo às 00:00:00 UTC para persistência consistente no banco.
+   */
+  public static parseDataUTC(data?: Date | string | null): Date | null {
+    const iso = this.extrairDataISO(data);
+    if (!iso) return null;
+    const [ano, mes, dia] = iso.split('-').map(Number);
+    const dt = new Date(Date.UTC(ano, mes - 1, dia, 0, 0, 0));
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+
+  /**
+   * Formata uma data para DD/MM/AAAA usando sempre os componentes calendário (sem desvio de fuso).
+   */
+  public static formatarDataBR(data?: Date | string | null): string {
+    const iso = this.extrairDataISO(data);
+    if (!iso) return '-';
+    const [ano, mes, dia] = iso.split('-');
+    return `${dia}/${mes}/${ano}`;
+  }
+
+  /**
+   * Retorna a categoria oficial sempre recalculada pela data de nascimento,
+   * evitando divergências quando a data do atleta é editada entre telas.
+   */
+  public static obterCategoriaAtleta(atleta?: {
+    dataNascimento?: Date | string | null;
+    categoriaCalculada?: string | null;
+    categoria?: string | null;
+  } | null): CategoriaEtariaJEGDS | undefined {
+    if (!atleta) return undefined;
+    if (atleta.dataNascimento) {
+      const calc = this.calcularCategoria(atleta.dataNascimento).categoria;
+      if (calc) return calc;
+    }
+    const fallback = (atleta.categoriaCalculada || atleta.categoria) as CategoriaEtariaJEGDS | undefined;
+    return fallback || undefined;
+  }
+
+  /**
    * Calcula a categoria etária exata a partir da data de nascimento.
    * Data de referência oficial: 31/12/2026.
    */
@@ -107,9 +176,9 @@ export class JegdsRulesService {
     dataNascimento: Date | string,
     dataReferencia: Date = new Date('2026-12-31T23:59:59Z')
   ): { categoria: CategoriaEtariaJEGDS | null; idade: number; mensagem: string } {
-    const dataNasc = typeof dataNascimento === 'string' ? new Date(dataNascimento) : dataNascimento;
+    const dataNasc = this.parseDataUTC(dataNascimento);
 
-    if (isNaN(dataNasc.getTime())) {
+    if (!dataNasc) {
       return { categoria: null, idade: 0, mensagem: 'Data de nascimento inválida.' };
     }
 
@@ -488,19 +557,21 @@ export class JegdsRulesService {
     // 2. Coincidência por Nome Completo + Data de Nascimento
     const nomeNovo = this.normalizarTexto(novo.nomeCompleto);
     const nomeExistente = this.normalizarTexto(existente.nomeCompleto);
+    const nascNovoIso = this.extrairDataISO(novo.dataNascimento);
+    const nascExistenteIso = this.extrairDataISO(existente.dataNascimento);
 
     if (
       nomeNovo &&
       nomeExistente &&
       nomeNovo === nomeExistente &&
-      novo.dataNascimento &&
-      existente.dataNascimento &&
-      novo.dataNascimento === existente.dataNascimento
+      nascNovoIso &&
+      nascExistenteIso &&
+      nascNovoIso === nascExistenteIso
     ) {
       return {
         duplicado: true,
         motivo: 'NOME_DATA_NASC',
-        descricao: `Nome completo e Data de Nascimento idênticos (${existente.nomeCompleto} - ${existente.dataNascimento}).`
+        descricao: `Nome completo e Data de Nascimento idênticos (${existente.nomeCompleto} - ${this.formatarDataBR(nascExistenteIso)}).`
       };
     }
 

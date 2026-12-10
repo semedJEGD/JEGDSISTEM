@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { JegdsRulesService } from '@/services/jegds-rules';
 
 export const preferredRegion = ['gru1'];
 export const dynamic = 'force-dynamic';
@@ -170,9 +171,9 @@ export async function GET(request: Request) {
     // Normalizar atletas para o formato esperado pelo frontend
     const atletasFormatados = atletas.map(a => {
       const escolaAtleta = escolaPorId.get(a.escolaId);
-      const dataNascStr = a.dataNascimento instanceof Date 
-        ? a.dataNascimento.toISOString().split('T')[0] 
-        : String(a.dataNascimento).split('T')[0];
+      const dataNascStr = JegdsRulesService.extrairDataISO(a.dataNascimento);
+      const categoriaAtualizada =
+        JegdsRulesService.calcularCategoria(dataNascStr).categoria || a.categoria;
 
       // Vincular modalidades em que o atleta está inscrito (deduplicando por modalidade e preservando provas preenchidas)
       const inscricoesDoAtleta = inscricoesPorAtleta.get(a.id) || [];
@@ -192,7 +193,7 @@ export async function GET(request: Request) {
           modsPorCodigo.set(cod, {
             modalidadeCodigo: cod,
             modalidadeNome: i.modalidade?.nome || i.modalidadeId,
-            categoria: i.categoria,
+            categoria: categoriaAtualizada,
             sexo: i.sexo,
             provas: provasList,
             status: i.status || 'PENDENTE',
@@ -227,8 +228,8 @@ export async function GET(request: Request) {
         telefoneContato: (a as any).telefoneContato || escolaAtleta?.responsavelTelefone || '',
         tipoSanguineo: a.tipoSanguineo || 'O+',
         consentimentoResponsavel: a.consentimentoResponsavel ?? true,
-        categoriaCalculada: a.categoria,
-        categoria: a.categoria,
+        categoriaCalculada: categoriaAtualizada,
+        categoria: categoriaAtualizada,
         crachaToken: a.crachaToken || a.matricula || a.id,
         conferidoPeloCoordenador: todosValidados ? true : undefined,
         modalidadesInscritas: modalidadesDoAtleta,

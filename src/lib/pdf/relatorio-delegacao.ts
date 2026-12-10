@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { Escola, Atleta, InscricaoEquipe } from '@/types/jegd';
+import { JegdsRulesService } from '@/services/jegds-rules';
 import { criarDocumentoA4, CORES_JEGD, carregarImagemBase64, abrirPdfNovaGuia } from './pdf-types';
 
 export class RelatorioDelegacaoService {
@@ -280,11 +281,11 @@ export class RelatorioDelegacaoService {
       doc.text(mae.slice(0, 22), margin + 65, currentY + 4.2);
 
       // Nascimento
-      const dataNascStr = new Date(atleta.dataNascimento).toLocaleDateString('pt-BR');
+      const dataNascStr = JegdsRulesService.formatarDataBR(atleta.dataNascimento);
       doc.text(dataNascStr, margin + 104, currentY + 4.2);
 
       // Categoria & Naipe
-      const catRaw = atleta.categoriaCalculada || 'LIVRE';
+      const catRaw = JegdsRulesService.obterCategoriaAtleta(atleta) || 'LIVRE';
       const cat = catRaw === 'PRE_MIRIM' ? 'P.MIR' : catRaw.slice(0, 4);
       const sexo = atleta.sexo === 'FEMININO' ? 'F' : 'M';
       doc.text(`${cat} (${sexo})`, margin + 125, currentY + 4.2);

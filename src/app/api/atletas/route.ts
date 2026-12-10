@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { JegdsRulesService } from '@/services/jegds-rules';
 
 export const preferredRegion = ['gru1'];
 
@@ -85,9 +86,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const dataNascimento = body.dataNascimento
-      ? new Date(body.dataNascimento)
-      : new Date('2010-01-01');
+    const dataNascimento =
+      JegdsRulesService.parseDataUTC(body.dataNascimento) ||
+      new Date('2010-01-01T00:00:00Z');
+    const categoriaFinal = (JegdsRulesService.calcularCategoria(dataNascimento).categoria ||
+      body.categoriaCalculada ||
+      body.categoria ||
+      'INFANTIL') as any;
 
     let municipioId = body.municipioId;
     if (!municipioId && body.escolaId) {
@@ -172,7 +177,7 @@ export async function POST(request: Request) {
             documentoUrl: body.documentos?.documentoIdentidade || body.documentoUrl,
             escolaId: body.escolaId,
             municipioId: municipioId || undefined,
-            categoria: body.categoriaCalculada || body.categoria || 'INFANTIL',
+            categoria: categoriaFinal,
             consentimentoResponsavel: body.consentimentoResponsavel ?? true,
           },
           create: {
@@ -191,7 +196,7 @@ export async function POST(request: Request) {
             documentoUrl: body.documentos?.documentoIdentidade || body.documentoUrl,
             escolaId: body.escolaId,
             municipioId: municipioId || undefined,
-            categoria: body.categoriaCalculada || body.categoria || 'INFANTIL',
+            categoria: categoriaFinal,
             consentimentoResponsavel: body.consentimentoResponsavel ?? true,
           }
         });
@@ -333,12 +338,25 @@ export async function POST(request: Request) {
           modalidadeId: { notIn: modalidadeIdsMantidas }
         }
       });
+    } else {
+      // Mesmo sem alterar modalidades, garante que categoria/naipe das inscrições existentes acompanhem a nova data
+      await prisma.inscricao.updateMany({
+        where: { atletaId: atleta.id },
+        data: {
+          categoria: atleta.categoria,
+          sexo: atleta.sexo,
+          escolaId: atleta.escolaId,
+          municipioId: atleta.municipioId,
+        },
+      });
     }
 
     return NextResponse.json({
       success: true,
       data: {
         ...atleta,
+        dataNascimento: JegdsRulesService.extrairDataISO(atleta.dataNascimento),
+        categoriaCalculada: atleta.categoria,
         modalidadesInscritas: body.modalidadesInscritas || []
       }
     });

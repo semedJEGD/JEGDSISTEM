@@ -192,7 +192,7 @@ export default function EscolaAtletasPage() {
     setErroSalvarAtleta(null);
     setUltimoAtletaSalvo(null);
     setNomeCompleto(atleta.nomeCompleto);
-    setDataNascimento(atleta.dataNascimento);
+    setDataNascimento(JegdsRulesService.extrairDataISO(atleta.dataNascimento) || atleta.dataNascimento);
     setSexo(atleta.sexo);
     const atletaSemDoc = Boolean(atleta.semDocumento || atleta.documentoTipo === 'SEM_DOCUMENTO' || atleta.documentoNumero === 'SEM DOCUMENTO');
     setSemDocumento(atletaSemDoc);

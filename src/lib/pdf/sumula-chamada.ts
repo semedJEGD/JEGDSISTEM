@@ -3091,57 +3091,97 @@ export class SumulaChamadaService {
           c.sexo === par.sexo
       );
 
-      let provasBloco: ProvaAtletismoBalizamento[] = [];
+      let provasSalvas: ProvaAtletismoBalizamento[] = [];
       if (chExistente?.estruturaJson) {
         try {
           const est = JSON.parse(chExistente.estruturaJson);
           if (Array.isArray(est?.provas)) {
-            provasBloco = est.provas;
+            provasSalvas = est.provas;
           }
         } catch {}
       }
 
-      if (provasBloco.length === 0) {
-        // Monta automaticamente a partir dos atletas inscritos nesta categoria/naipe
-        const participantesMap = new Map<string, ParticipanteChaveamento>();
-        params.categoriasData
-          .filter((c) => c.categoria === par.categoria && c.sexo === par.sexo)
-          .forEach((c) => {
-            c.atletasComEscola.forEach((entry) => {
-              const provasAtleta =
-                entry.provas && entry.provas.length > 0
-                  ? entry.provas
-                  : entry.atleta.modalidadesInscritas
-                      ?.filter((m) => m.modalidadeCodigo?.toLowerCase().includes('atletismo'))
-                      .flatMap((m) => m.provas || []) || [];
+      // Sempre monta o balizamento vivo a partir das inscrições atuais para nunca omitir atletas editados/adicionados
+      const participantesMap = new Map<string, ParticipanteChaveamento>();
+      params.categoriasData
+        .filter((c) => c.categoria === par.categoria && c.sexo === par.sexo)
+        .forEach((c) => {
+          c.atletasComEscola.forEach((entry) => {
+            const provasAtleta =
+              entry.provas && entry.provas.length > 0
+                ? entry.provas
+                : entry.atleta.modalidadesInscritas
+                    ?.filter((m) => m.modalidadeCodigo?.toLowerCase().includes('atletismo'))
+                    .flatMap((m) => m.provas || []) || [];
 
-              const existentes = participantesMap.get(entry.atleta.id);
-              if (!existentes) {
-                participantesMap.set(entry.atleta.id, {
-                  id: entry.atleta.id,
-                  nome: entry.atleta.nomeCompleto,
-                  sigla: entry.escola.sigla || entry.escola.nome,
-                  escolaId: entry.escola.id,
-                  escolaNome: entry.escola.nome,
-                  escolaSigla: entry.escola.sigla || entry.escola.nome,
-                  statusHomologacao: 'VALIDADA',
-                  alertas: [],
-                  provas: Array.from(new Set(provasAtleta)),
-                });
-              } else {
-                existentes.provas = Array.from(new Set([...(existentes.provas || []), ...provasAtleta]));
-              }
-            });
+            const existentes = participantesMap.get(entry.atleta.id);
+            if (!existentes) {
+              participantesMap.set(entry.atleta.id, {
+                id: entry.atleta.id,
+                nome: entry.atleta.nomeCompleto,
+                sigla: entry.escola.sigla || entry.escola.nome,
+                escolaId: entry.escola.id,
+                escolaNome: entry.escola.nome,
+                escolaSigla: entry.escola.sigla || entry.escola.nome,
+                statusHomologacao: 'VALIDADA',
+                alertas: [],
+                provas: Array.from(new Set(provasAtleta)),
+              });
+            } else {
+              existentes.provas = Array.from(new Set([...(existentes.provas || []), ...provasAtleta]));
+            }
           });
+        });
 
-        const participantes = Array.from(participantesMap.values());
-        if (participantes.length > 0) {
-          provasBloco = gerarBalizamentoAtletismo({
-            participantes,
-            seed: `CADERNO_ATLETISMO_${par.categoria}_${par.sexo}`,
-            maxRaiasPorSerie: maxRaias,
-          });
+      const participantes = Array.from(participantesMap.values());
+      const provasLive: ProvaAtletismoBalizamento[] =
+        participantes.length > 0
+          ? gerarBalizamentoAtletismo({
+              participantes,
+              seed: `CADERNO_ATLETISMO_${par.categoria}_${par.sexo}`,
+              maxRaiasPorSerie: maxRaias,
+            })
+          : [];
+
+      const provaTemAndamento = (pr: ProvaAtletismoBalizamento): boolean => {
+        if (pr.finalizada || pr.podio?.ouro || pr.podio?.prata || pr.podio?.bronze) return true;
+        if (Array.isArray(pr.fases) && pr.fases.length > 1) return true;
+        const todasSeries = [
+          ...(pr.series || []),
+          ...((pr.fases || []).flatMap((f) => f.series || [])),
+        ];
+        return todasSeries.some((s) =>
+          (s.raias || []).some(
+            (r) =>
+              (r.marca && String(r.marca).trim() !== '') ||
+              r.posicao != null ||
+              r.classificado === true
+          )
+        );
+      };
+
+      const chCongelado = chExistente?.status === 'CONGELADO';
+      let provasBloco: ProvaAtletismoBalizamento[] = [];
+
+      if (provasLive.length > 0) {
+        const usadasSalvas = new Set<string>();
+        provasBloco = provasLive.map((prLive) => {
+          const pNorm = normProva(prLive.prova);
+          const prSalva = provasSalvas.find((s) => normProva(s.prova) === pNorm);
+          if (prSalva && (chCongelado || provaTemAndamento(prSalva))) {
+            usadasSalvas.add(pNorm);
+            return prSalva;
+          }
+          return prLive;
+        });
+        for (const prSalva of provasSalvas) {
+          const pNorm = normProva(prSalva.prova);
+          if (!usadasSalvas.has(pNorm) && (chCongelado || provaTemAndamento(prSalva))) {
+            provasBloco.push(prSalva);
+          }
         }
+      } else {
+        provasBloco = provasSalvas;
       }
 
       if (provasBloco.length > 0 && provasFiltroSet) {

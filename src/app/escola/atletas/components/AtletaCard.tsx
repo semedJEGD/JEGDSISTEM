@@ -3,6 +3,7 @@
 import React from 'react';
 import { Edit2, Trash2, Printer } from 'lucide-react';
 import { Atleta } from '@/types/jegd';
+import { JegdsRulesService } from '@/services/jegds-rules';
 
 interface AtletaCardProps {
   atleta: Atleta;
@@ -56,13 +57,13 @@ export function AtletaCard({
           <div className="flex items-center justify-between">
             <span className="text-slate-500">Categoria:</span>
             <span className="font-medium text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200/60 text-[11px]">
-              {atleta.categoriaCalculada || 'N/A'} ({atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'})
+              {JegdsRulesService.obterCategoriaAtleta(atleta) || 'N/A'} ({atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'})
             </span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-slate-500">Nascimento:</span>
             <span className="font-medium text-slate-800">
-              {new Date(atleta.dataNascimento).toLocaleDateString('pt-BR')}
+              {JegdsRulesService.formatarDataBR(atleta.dataNascimento)}
             </span>
           </div>
           <div className="flex items-center justify-between">

@@ -617,7 +617,7 @@ export default function AdminDashboardPage() {
         const atletasComEscola: { atleta: Atleta; escola: Escola; provas?: string[] }[] = [];
         atletas.forEach(atl => {
           if (escolaIdFiltro && atl.escolaId !== escolaIdFiltro) return;
-          const catAtl = atl.categoriaCalculada;
+          const catAtl = JegdsRulesService.obterCategoriaAtleta(atl);
           if (catAtl === cat && atl.sexo === sexo) {
             const temMod = atl.modalidadesInscritas?.some(m =>
               m.modalidadeCodigo?.toLowerCase() === mod.codigo.toLowerCase() ||
@@ -914,7 +914,7 @@ export default function AdminDashboardPage() {
     setErroSalvarAtleta(null);
     setUltimoAtletaSalvo(null);
     setNomeCompleto(atleta.nomeCompleto);
-    setDataNascimento(atleta.dataNascimento);
+    setDataNascimento(JegdsRulesService.extrairDataISO(atleta.dataNascimento) || atleta.dataNascimento);
     setSexo(atleta.sexo);
     const atletaSemDoc = Boolean(atleta.semDocumento || atleta.documentoTipo === 'SEM_DOCUMENTO' || atleta.documentoNumero === 'SEM DOCUMENTO');
     setSemDocumento(atletaSemDoc);

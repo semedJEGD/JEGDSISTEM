@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { Escola, Atleta, InscricaoEquipe, MembroComissao } from '@/types/jegd';
 import { JegdStorage } from '@/lib/storage';
+import { JegdsRulesService } from '@/services/jegds-rules';
 import { criarDocumentoA4, CORES_JEGD, carregarImagemBase64, ajustarFonte, abrirPdfNovaGuia } from './pdf-types';
 
 export class FichaInscricaoService {
@@ -255,7 +256,7 @@ export class FichaInscricaoService {
       doc.text(mae.slice(0, 24), margin + 78, currentY + 4.5);
 
       // Data Nascimento
-      const dataNascStr = new Date(atleta.dataNascimento).toLocaleDateString('pt-BR');
+      const dataNascStr = JegdsRulesService.formatarDataBR(atleta.dataNascimento);
       doc.text(dataNascStr, margin + 120, currentY + 4.5);
 
       // Documento

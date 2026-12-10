@@ -1343,7 +1343,7 @@ export default function EscolaInscricoesPage() {
                                     ) : (
                                       <span>Doc: {atleta.documentoTipo} {atleta.documentoNumero}</span>
                                     )}
-                                    <span>• Nasc: {new Date(atleta.dataNascimento).toLocaleDateString('pt-BR')}</span>
+                                    <span>• Nasc: {JegdsRulesService.formatarDataBR(atleta.dataNascimento)}</span>
                                   </p>
                                 </div>
                               </div>

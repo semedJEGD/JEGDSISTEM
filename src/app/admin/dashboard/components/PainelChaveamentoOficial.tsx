@@ -21,6 +21,7 @@ import {
   Flag,
 } from 'lucide-react';
 import { Atleta, Escola, InscricaoEquipe, ModalidadeConfig } from '@/types/jegd';
+import { JegdsRulesService } from '@/services/jegds-rules';
 import {
   ArtilhariaEventoItem,
   ChaveamentoEventoItem,
@@ -766,6 +767,30 @@ export function PainelChaveamentoOficial({
           }
         });
       });
+
+    // Complementa com atletas inscritos em Atletismo caso alguma equipe local esteja desatualizada
+    atletas.forEach((atl) => {
+      const modAtl = (atl.modalidadesInscritas || []).find(
+        (m) => normalizarCodigoModalidade(m.modalidadeCodigo) === 'atletismo'
+      );
+      if (!modAtl) return;
+      const cat = JegdsRulesService.obterCategoriaAtleta(atl);
+      if (!cat) return;
+      const esc = escolaMap.get(atl.escolaId);
+      if (!esc) return;
+      const key = `${cat}__${atl.sexo}`;
+      if (!catsMap.has(key)) {
+        catsMap.set(key, { categoria: cat, sexo: atl.sexo, atletasComEscola: [] });
+      }
+      const grupo = catsMap.get(key)!;
+      if (!grupo.atletasComEscola.some((x) => x.atleta.id === atl.id)) {
+        grupo.atletasComEscola.push({
+          atleta: atl,
+          escola: esc,
+          provas: modAtl.provas,
+        });
+      }
+    });
 
     const chsAtl = chaveamentos.filter((c) => c.formato === 'BALIZAMENTO_ATLETISMO');
     await SumulaChamadaService.gerarCadernoPistaAtletismo({

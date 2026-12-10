@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import { Escola, Atleta, formatarNomeCategoria } from '@/types/jegd';
+import { JegdsRulesService } from '@/services/jegds-rules';
 import { criarDocumentoA4, CORES_JEGD, carregarImagemBase64, ajustarFonte, abrirPdfNovaGuia } from './pdf-types';
 
 export class CrachaDobravelService {
@@ -147,7 +148,7 @@ export class CrachaDobravelService {
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.0);
-    const catSexo = `${formatarNomeCategoria(atleta.categoriaCalculada).toUpperCase()} • ${atleta.sexo === 'FEMININO' ? 'FEM' : 'MASC'}`;
+    const catSexo = `${formatarNomeCategoria(JegdsRulesService.obterCategoriaAtleta(atleta)).toUpperCase()} • ${atleta.sexo === 'FEMININO' ? 'FEM' : 'MASC'}`;
     doc.text(catSexo, x + wHalf / 2, pillY + 3.8, { align: 'center' });
 
     // Modalidade(s)
@@ -181,7 +182,7 @@ export class CrachaDobravelService {
     doc.setTextColor(...CORES_JEGD.escuro);
     doc.setFontSize(5.6);
     doc.setFont('helvetica', 'bold');
-    const dataNasc = new Date(atleta.dataNascimento).toLocaleDateString('pt-BR');
+    const dataNasc = JegdsRulesService.formatarDataBR(atleta.dataNascimento);
     doc.text(dataNasc, x + 4.5, y + 80.0);
 
     const docStr = (atleta.semDocumento || atleta.documentoTipo === 'SEM_DOCUMENTO' || atleta.documentoNumero === 'SEM DOCUMENTO')

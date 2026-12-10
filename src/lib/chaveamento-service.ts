@@ -427,7 +427,7 @@ export function auditarCategoriaParaChaveamento(params: {
   if (individual) {
     // Modalidades Individuais: participantes são os ATLETAS inscritos
     const atletasDaCat = atletas.filter((a) => {
-      const catAtleta = a.categoriaCalculada || JegdsRulesService.calcularCategoria(a.dataNascimento).categoria;
+      const catAtleta = JegdsRulesService.obterCategoriaAtleta(a);
       if (catAtleta !== categoria || a.sexo !== sexo) return false;
       return (a.modalidadesInscritas || []).some((m) => normalizarCodigoModalidade(m.modalidadeCodigo) === norm);
     });
@@ -578,7 +578,7 @@ export function auditarCategoriaParaChaveamento(params: {
     // Fallback: escolas com atletas na modalidade que não têm entrada em inscricoes
     const atletasOrfaosPorEscola = new Map<string, Atleta[]>();
     for (const a of atletas) {
-      const catAtleta = a.categoriaCalculada || JegdsRulesService.calcularCategoria(a.dataNascimento).categoria;
+      const catAtleta = JegdsRulesService.obterCategoriaAtleta(a);
       if (catAtleta !== categoria || a.sexo !== sexo) continue;
       if (escolasJaIncluidas.has(a.escolaId)) continue;
       const temMod = (a.modalidadesInscritas || []).some(

@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { Escola, Atleta, ModalidadeConfig } from '@/types/jegd';
 import { JegdPdfGenerator } from '@/lib/pdf-generator';
+import { JegdsRulesService } from '@/services/jegds-rules';
 
 interface AbaEscolasLoteProps {
   progressoEscolas: {
@@ -121,7 +122,7 @@ export function AbaEscolasLote({
         const matchMat = a.matricula?.toLowerCase().includes(termo);
         if (!matchNome && !matchDoc && !matchSemDoc && !matchMat) return false;
       }
-      if (filtroCategoriaLote !== 'TODAS' && a.categoriaCalculada !== filtroCategoriaLote) return false;
+      if (filtroCategoriaLote !== 'TODAS' && JegdsRulesService.obterCategoriaAtleta(a) !== filtroCategoriaLote) return false;
       if (filtroSexoLote !== 'TODOS' && a.sexo !== filtroSexoLote) return false;
       if (filtroModalidadeLote !== 'TODAS') {
         const temMod = a.modalidadesInscritas?.some(
@@ -137,8 +138,8 @@ export function AbaEscolasLote({
   const atletasOrdenados = useMemo(() => {
     const ordemCat: Record<string, number> = { PRE_MIRIM: 1, MIRIM: 2, INFANTIL: 3, INFANTO: 4, JUNIOR: 5 };
     return [...atletasFiltrados].sort((a, b) => {
-      const cA = ordemCat[a.categoriaCalculada || ''] || 99;
-      const cB = ordemCat[b.categoriaCalculada || ''] || 99;
+      const cA = ordemCat[JegdsRulesService.obterCategoriaAtleta(a) || ''] || 99;
+      const cB = ordemCat[JegdsRulesService.obterCategoriaAtleta(b) || ''] || 99;
       if (cA !== cB) return cA - cB;
 
       if (a.sexo !== b.sexo) {
@@ -543,7 +544,7 @@ export function AbaEscolasLote({
 
                         ordemCat.forEach(cat => {
                           naipes.forEach(sexo => {
-                            const doGrupo = atletasNestaMod.filter(a => a.categoriaCalculada === cat && a.sexo === sexo);
+                            const doGrupo = atletasNestaMod.filter(a => JegdsRulesService.obterCategoriaAtleta(a) === cat && a.sexo === sexo);
                             if (doGrupo.length > 0) {
                               const faixa = cat === 'PRE_MIRIM' ? '6 a 8 anos' : cat === 'MIRIM' ? '9 a 11 anos' : cat === 'INFANTIL' ? '12 a 14 anos' : cat === 'INFANTO' ? '15 a 17 anos' : '18 a 20 anos';
                               gruposNestaMod.push({ categoria: cat, sexo, faixa, atletas: doGrupo });
@@ -551,7 +552,7 @@ export function AbaEscolasLote({
                           });
                         });
 
-                        const outros = atletasNestaMod.filter(a => !ordemCat.includes(a.categoriaCalculada || ''));
+                        const outros = atletasNestaMod.filter(a => !ordemCat.includes(JegdsRulesService.obterCategoriaAtleta(a) || ''));
                         if (outros.length > 0) {
                           gruposNestaMod.push({ categoria: 'DIVERSOS', sexo: 'MISTO', faixa: '', atletas: outros });
                         }
@@ -685,7 +686,7 @@ export function AbaEscolasLote({
                                                 <span>DOC: <strong className="text-slate-700">{atleta.documentoNumero}</strong></span>
                                               )}
                                               <span>•</span>
-                                              <span>Nasc: {new Date(atleta.dataNascimento).toLocaleDateString('pt-BR')}</span>
+                                              <span>Nasc: {JegdsRulesService.formatarDataBR(atleta.dataNascimento)}</span>
                                             </div>
                                             {modalidade.codigo === 'atletismo' && (
                                               <div className="flex flex-wrap gap-1 mt-1.5">
@@ -773,7 +774,7 @@ export function AbaEscolasLote({
 
                       ordemCat.forEach(cat => {
                         naipes.forEach(sexo => {
-                          const doGrupo = atletasDestaMod.filter(a => a.categoriaCalculada === cat && a.sexo === sexo);
+                          const doGrupo = atletasDestaMod.filter(a => JegdsRulesService.obterCategoriaAtleta(a) === cat && a.sexo === sexo);
                           if (doGrupo.length > 0) {
                             const faixa = cat === 'PRE_MIRIM' ? '6 a 8 anos' : cat === 'MIRIM' ? '9 a 11 anos' : cat === 'INFANTIL' ? '12 a 14 anos' : cat === 'INFANTO' ? '15 a 17 anos' : '18 a 20 anos';
                             gruposDestaMod.push({ categoria: cat, sexo, faixa, atletas: doGrupo });
@@ -781,7 +782,7 @@ export function AbaEscolasLote({
                         });
                       });
 
-                      const outros = atletasDestaMod.filter(a => !ordemCat.includes(a.categoriaCalculada || ''));
+                      const outros = atletasDestaMod.filter(a => !ordemCat.includes(JegdsRulesService.obterCategoriaAtleta(a) || ''));
                       if (outros.length > 0) {
                         gruposDestaMod.push({ categoria: 'DIVERSOS', sexo: 'MISTO', faixa: '', atletas: outros });
                       }
@@ -903,12 +904,12 @@ export function AbaEscolasLote({
 
                                         <td className="p-3">
                                           <p className="font-semibold text-slate-900">{atleta.nomeCompleto}</p>
-                                          <p className="text-[10px] text-slate-500">Nasc: {new Date(atleta.dataNascimento).toLocaleDateString('pt-BR')}</p>
+                                          <p className="text-[10px] text-slate-500">Nasc: {JegdsRulesService.formatarDataBR(atleta.dataNascimento)}</p>
                                         </td>
 
                                         <td className="p-3">
                                           <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[10px] border border-slate-200">
-                                            {atleta.categoriaCalculada} • {atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'}
+                                            {JegdsRulesService.obterCategoriaAtleta(atleta)} • {atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'}
                                           </span>
                                         </td>
 
@@ -1030,11 +1031,11 @@ export function AbaEscolasLote({
                                   </td>
                                   <td className="p-3">
                                     <p className="font-semibold text-slate-900">{atleta.nomeCompleto}</p>
-                                    <p className="text-[10px] text-slate-500">Nasc: {new Date(atleta.dataNascimento).toLocaleDateString('pt-BR')}</p>
+                                    <p className="text-[10px] text-slate-500">Nasc: {JegdsRulesService.formatarDataBR(atleta.dataNascimento)}</p>
                                   </td>
                                   <td className="p-3">
                                     <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[10px] border border-slate-200">
-                                      {atleta.categoriaCalculada} • {atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'}
+                                      {JegdsRulesService.obterCategoriaAtleta(atleta)} • {atleta.sexo === 'MASCULINO' ? 'Masc' : 'Fem'}
                                     </span>
                                   </td>
                                   <td className="p-3 text-slate-700">

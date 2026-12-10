@@ -133,7 +133,7 @@ export function AbaSumulas({
       if (idsSet.size === 0) {
         atletas.forEach((atl) => {
           if (escolaId && atl.escolaId !== escolaId) return;
-          if (categoria && atl.categoriaCalculada !== categoria) return;
+          if (categoria && JegdsRulesService.obterCategoriaAtleta(atl) !== categoria) return;
           if (sexo && atl.sexo !== sexo) return;
           const temMod = atl.modalidadesInscritas?.some(
             (m) =>

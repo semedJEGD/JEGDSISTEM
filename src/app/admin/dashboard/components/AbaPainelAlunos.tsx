@@ -22,6 +22,7 @@ import {
 import { Atleta, Escola, ModalidadeConfig, InscricaoEquipe } from '@/types/jegd';
 import { RelatorioDelegacaoService } from '@/lib/pdf/relatorio-delegacao';
 import { CrachaDobravelService } from '@/lib/pdf/cracha-dobravel';
+import { JegdsRulesService } from '@/services/jegds-rules';
 
 interface AbaPainelAlunosProps {
   atletas: Atleta[];
@@ -57,11 +58,11 @@ export function AbaPainelAlunos({
     const masc = atletas.filter(a => a.sexo === 'MASCULINO').length;
     const fem = atletas.filter(a => a.sexo === 'FEMININO').length;
 
-    const preMirim = atletas.filter(a => a.categoriaCalculada === 'PRE_MIRIM').length;
-    const mirim = atletas.filter(a => a.categoriaCalculada === 'MIRIM').length;
-    const infantil = atletas.filter(a => a.categoriaCalculada === 'INFANTIL').length;
-    const infanto = atletas.filter(a => a.categoriaCalculada === 'INFANTO').length;
-    const junior = atletas.filter(a => a.categoriaCalculada === 'JUNIOR').length;
+    const preMirim = atletas.filter(a => JegdsRulesService.obterCategoriaAtleta(a) === 'PRE_MIRIM').length;
+    const mirim = atletas.filter(a => JegdsRulesService.obterCategoriaAtleta(a) === 'MIRIM').length;
+    const infantil = atletas.filter(a => JegdsRulesService.obterCategoriaAtleta(a) === 'INFANTIL').length;
+    const infanto = atletas.filter(a => JegdsRulesService.obterCategoriaAtleta(a) === 'INFANTO').length;
+    const junior = atletas.filter(a => JegdsRulesService.obterCategoriaAtleta(a) === 'JUNIOR').length;
 
     const homologados = atletas.filter(a => a.conferidoPeloCoordenador).length;
     const semDoc = atletas.filter(a => a.semDocumento || a.documentoTipo === 'SEM_DOCUMENTO' || a.documentoNumero === 'SEM DOCUMENTO').length;
@@ -116,7 +117,7 @@ export function AbaPainelAlunos({
       }
 
       // Filtro Etapa
-      if (filtroEtapa !== 'TODAS' && a.categoriaCalculada !== filtroEtapa) return false;
+      if (filtroEtapa !== 'TODAS' && JegdsRulesService.obterCategoriaAtleta(a) !== filtroEtapa) return false;
 
       // Filtro Naipe
       if (filtroNaipe !== 'TODOS' && a.sexo !== filtroNaipe) return false;
@@ -152,7 +153,7 @@ export function AbaPainelAlunos({
     const etapasMap: Record<string, Atleta[]> = {};
 
     atletasFiltrados.forEach(a => {
-      const etapa = a.categoriaCalculada || 'OUTROS';
+      const etapa = JegdsRulesService.obterCategoriaAtleta(a) || 'OUTROS';
       if (!etapasMap[etapa]) etapasMap[etapa] = [];
       etapasMap[etapa].push(a);
     });
@@ -597,7 +598,7 @@ export function AbaPainelAlunos({
                           {atletasDaMod.map((atleta, idx) => {
                             const esc = escolas.find(e => e.id === atleta.escolaId);
                             const isSemDoc = atleta.semDocumento || atleta.documentoTipo === 'SEM_DOCUMENTO' || atleta.documentoNumero === 'SEM DOCUMENTO';
-                            const dataNasc = new Date(atleta.dataNascimento).toLocaleDateString('pt-BR');
+                            const dataNasc = JegdsRulesService.formatarDataBR(atleta.dataNascimento);
 
                             return (
                               <tr key={`${atleta.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">

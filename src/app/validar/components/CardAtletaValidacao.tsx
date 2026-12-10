@@ -15,6 +15,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { Atleta, Escola, InscricaoEquipe, PapelUsuario, RegistroControle, TipoRegistroControle } from '@/types/jegd';
+import { JegdsRulesService } from '@/services/jegds-rules';
 
 interface CardAtletaValidacaoProps {
   atletaEncontrado: Atleta;
@@ -114,7 +115,7 @@ export function CardAtletaValidacao({
                 Série / Turma: <strong className="text-[#17221D]">{atletaEncontrado.serieTurma}</strong>
               </p>
               <p>
-                Data Nasc.: <strong className="text-[#17221D]">{new Date(atletaEncontrado.dataNascimento).toLocaleDateString('pt-BR')} ({catInfo?.idade} anos)</strong>
+                Data Nasc.: <strong className="text-[#17221D]">{JegdsRulesService.formatarDataBR(atletaEncontrado.dataNascimento)} ({catInfo?.idade} anos)</strong>
               </p>
             </div>
           </div>

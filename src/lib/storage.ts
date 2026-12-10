@@ -826,15 +826,24 @@ export class JegdStorage {
     this.init();
     const data = localStorage.getItem(STORAGE_KEYS.ATLETAS);
     let list: Atleta[] = data ? JSON.parse(data) : [];
-    if (this.fotosCache.size > 0) {
-      list = list.map((a) => {
-        if (a.documentos?.foto3x4 || a.fotoUrl) return a;
-        const cached = this.fotosCache.get(a.id);
-        return cached
-          ? { ...a, fotoUrl: cached, documentos: { ...a.documentos, foto3x4: cached } }
-          : a;
+    list = list.map((a) => {
+      const dataNascIso = JegdsRulesService.extrairDataISO(a.dataNascimento) || a.dataNascimento;
+      const categoriaAtual = JegdsRulesService.obterCategoriaAtleta({
+        dataNascimento: dataNascIso,
+        categoriaCalculada: a.categoriaCalculada,
       });
-    }
+      const cached =
+        !a.documentos?.foto3x4 && !a.fotoUrl && this.fotosCache.size > 0
+          ? this.fotosCache.get(a.id)
+          : undefined;
+
+      return {
+        ...a,
+        dataNascimento: dataNascIso,
+        ...(categoriaAtual ? { categoriaCalculada: categoriaAtual } : {}),
+        ...(cached ? { fotoUrl: cached, documentos: { ...a.documentos, foto3x4: cached } } : {}),
+      };
+    });
     
     if (escolaId) {
       return list.filter(a => a.escolaId === escolaId);
@@ -915,8 +924,16 @@ export class JegdStorage {
       ? atleta.crachaToken
       : codigoInscricao;
 
+    const dataNascimentoNorm =
+      JegdsRulesService.extrairDataISO(atleta.dataNascimento) || atleta.dataNascimento;
+    const categoriaAtual =
+      JegdsRulesService.calcularCategoria(dataNascimentoNorm).categoria ||
+      atleta.categoriaCalculada;
+
     let atletaToSave: Atleta = {
       ...atleta,
+      dataNascimento: dataNascimentoNorm,
+      categoriaCalculada: categoriaAtual as any,
       municipioId: atleta.municipioId || curMun.id,
       matricula: codigoInscricao,
       crachaToken
@@ -929,14 +946,29 @@ export class JegdStorage {
 
     const cloudRes = await this.trackWrite(() => JegdCloudSync.syncAtleta(atletaToSave));
     if (cloudRes.ok && cloudRes.data) {
-      // Atualiza código/crachá caso o servidor tenha resolvido colisão de crachaToken
+      // Atualiza código/crachá e categoria autoritativa retornada pelo servidor
       const matriculaServidor = cloudRes.data.matricula || atletaToSave.matricula;
       const crachaServidor = cloudRes.data.crachaToken || atletaToSave.crachaToken;
-      if (matriculaServidor !== atletaToSave.matricula || crachaServidor !== atletaToSave.crachaToken) {
+      const dataNascServidor =
+        JegdsRulesService.extrairDataISO(cloudRes.data.dataNascimento) || atletaToSave.dataNascimento;
+      const catServidor =
+        JegdsRulesService.calcularCategoria(dataNascServidor).categoria ||
+        cloudRes.data.categoriaCalculada ||
+        cloudRes.data.categoria ||
+        atletaToSave.categoriaCalculada;
+
+      if (
+        matriculaServidor !== atletaToSave.matricula ||
+        crachaServidor !== atletaToSave.crachaToken ||
+        dataNascServidor !== atletaToSave.dataNascimento ||
+        catServidor !== atletaToSave.categoriaCalculada
+      ) {
         atletaToSave = {
           ...atletaToSave,
           matricula: matriculaServidor,
           crachaToken: crachaServidor,
+          dataNascimento: dataNascServidor,
+          categoriaCalculada: catServidor as any,
         };
         const latestRaw = localStorage.getItem(STORAGE_KEYS.ATLETAS);
         const latestList: Atleta[] = latestRaw ? JSON.parse(latestRaw) : [];
@@ -1437,7 +1469,7 @@ export class JegdStorage {
 
   public static syncAtletaComEquipes(escolaId: string, atleta: Atleta): void {
     if (!this.isClient()) return;
-    const cat = atleta.categoriaCalculada || JegdsRulesService.calcularCategoria(atleta.dataNascimento).categoria;
+    const cat = JegdsRulesService.calcularCategoria(atleta.dataNascimento).categoria || atleta.categoriaCalculada;
     if (!cat) return;
 
     const modalidadesConfig = this.getModalidades();

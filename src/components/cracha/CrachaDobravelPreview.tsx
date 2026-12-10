@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
 import { Atleta, Escola, formatarNomeCategoria } from '@/types/jegd';
+import { JegdsRulesService } from '@/services/jegds-rules';
 import { User, Scissors } from 'lucide-react';
 
 interface CrachaDobravelPreviewProps {
@@ -23,7 +24,7 @@ export function CrachaDobravelPreview({
   const [qrUrl, setQrUrl] = useState<string>('');
   const tokenCracha = atleta.crachaToken || `CR-${atleta.id.toUpperCase().slice(0, 8)}`;
   const sexoSigla = atleta.sexo === 'FEMININO' ? 'FEM' : 'MASC';
-  const dataNasc = new Date(atleta.dataNascimento).toLocaleDateString('pt-BR');
+  const dataNasc = JegdsRulesService.formatarDataBR(atleta.dataNascimento);
   const modNome = modalidadeNome || (atleta.modalidadesInscritas && atleta.modalidadesInscritas.length > 0 ? atleta.modalidadesInscritas.map(m => m.modalidadeNome).join(' / ') : 'DELEGAÇÃO ESCOLAR');
   const provas = atleta.modalidadesInscritas?.find(m => m.provas && m.provas.length > 0)?.provas;
 
