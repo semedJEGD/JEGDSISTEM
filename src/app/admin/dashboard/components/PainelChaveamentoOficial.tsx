@@ -19,6 +19,9 @@ import {
   Sparkles,
   Check,
   Flag,
+  Pencil,
+  ArrowLeftRight,
+  UserPlus,
 } from 'lucide-react';
 import { Atleta, Escola, InscricaoEquipe, ModalidadeConfig } from '@/types/jegd';
 import { JegdsRulesService } from '@/services/jegds-rules';
@@ -129,6 +132,15 @@ export function PainelChaveamentoOficial({
     Record<string, { ouroId: string; prataId: string; bronzeId: string }>
   >({});
   const [modalCadernoAtletismoAberto, setModalCadernoAtletismoAberto] = useState(false);
+  const [modoEdicaoAtletismo, setModoEdicaoAtletismo] = useState<string | null>(null);
+  const [atletaPickerAtletismo, setAtletaPickerAtletismo] = useState<{
+    chId: string;
+    provaNome: string;
+    faseNumero: number;
+    serieNum: number;
+    raiaNum?: number;
+  } | null>(null);
+  const [buscaAtletaPicker, setBuscaAtletaPicker] = useState('');
 
   const modObj = useMemo(
     () => MODALIDADES_OFICIAIS.find((m) => m.codigo === modCodigo) || MODALIDADES_OFICIAIS[0],
@@ -597,6 +609,358 @@ export function PainelChaveamentoOficial({
     } catch (err: any) {
       alert(err.message || 'Erro ao salvar marca');
     }
+  };
+
+  const atualizarEstruturaProvaAtletismo = async (
+    ch: ChaveamentoEventoItem,
+    provaNome: string,
+    transformarProva: (pr: ProvaAtletismoBalizamento) => ProvaAtletismoBalizamento
+  ) => {
+    try {
+      setSalvando(true);
+      const est: { provas: ProvaAtletismoBalizamento[] } = JSON.parse(ch.estruturaJson || '{"provas":[]}');
+      const novasProvas = est.provas.map((pr) => (pr.prova === provaNome ? transformarProva(pr) : pr));
+
+      await EventosApi.atualizar('chaveamento', ch.id, {
+        estruturaJson: JSON.stringify({ ...est, provas: novasProvas }),
+      });
+      await onAtualizado();
+    } catch (err: any) {
+      alert(err.message || 'Erro ao atualizar balizamento do Atletismo');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const obterFasesNormalizadasProva = (pr: ProvaAtletismoBalizamento): FaseAtletismo[] => {
+    if (Array.isArray(pr.fases) && pr.fases.length > 0) return pr.fases;
+    return [
+      {
+        numero: 1,
+        nome: pr.series.length <= 1 ? 'Final Direta' : 'Eliminatórias',
+        tipo: pr.series.length <= 1 ? 'FINAL' : 'ELIMINATORIA',
+        maxRaias: pr.maxRaias || 5,
+        vagasPorTempo: 0,
+        series: pr.series,
+      },
+    ];
+  };
+
+  const handleSelecionarAtletaRaiaAtletismo = async (
+    ch: ChaveamentoEventoItem,
+    provaNome: string,
+    faseNumero: number,
+    serieNum: number,
+    raiaNum: number | undefined,
+    novoAtleta: {
+      atletaId: string;
+      atletaNome: string;
+      escolaId: string;
+      escolaNome: string;
+      escolaSigla: string;
+    }
+  ) => {
+    await atualizarEstruturaProvaAtletismo(ch, provaNome, (pr) => {
+      const fasesBase = obterFasesNormalizadasProva(pr);
+      let maiorQtdRaias = pr.maxRaias || 5;
+
+      const fasesAtualizadas: FaseAtletismo[] = fasesBase.map((f) => {
+        if (f.numero !== faseNumero) return f;
+        const novasSeries = f.series.map((s) => {
+          if (s.numero !== serieNum) return s;
+
+          if (raiaNum !== undefined) {
+            const novasRaias = s.raias.map((r) =>
+              r.raia === raiaNum
+                ? {
+                    ...r,
+                    atletaId: novoAtleta.atletaId,
+                    atletaNome: novoAtleta.atletaNome,
+                    escolaId: novoAtleta.escolaId,
+                    escolaNome: novoAtleta.escolaNome,
+                    escolaSigla: novoAtleta.escolaSigla,
+                    marca: '',
+                    posicao: null,
+                    classificado: false,
+                    tipoClassificacao: null,
+                  }
+                : r
+            );
+            maiorQtdRaias = Math.max(maiorQtdRaias, novasRaias.length);
+            return { ...s, raias: novasRaias };
+          }
+
+          if (s.raias.some((r) => r.atletaId === novoAtleta.atletaId)) {
+            return s;
+          }
+
+          const proximaRaia = s.raias.length + 1;
+          const novasRaias = [
+            ...s.raias,
+            {
+              raia: proximaRaia,
+              atletaId: novoAtleta.atletaId,
+              atletaNome: novoAtleta.atletaNome,
+              escolaId: novoAtleta.escolaId,
+              escolaNome: novoAtleta.escolaNome,
+              escolaSigla: novoAtleta.escolaSigla,
+              marca: '',
+              posicao: null,
+              classificado: false,
+              tipoClassificacao: null,
+            },
+          ];
+          maiorQtdRaias = Math.max(maiorQtdRaias, novasRaias.length);
+          return {
+            ...s,
+            vagasDiretas: f.tipo === 'FINAL' ? Math.min(3, novasRaias.length) : s.vagasDiretas,
+            raias: novasRaias,
+          };
+        });
+
+        return {
+          ...f,
+          maxRaias: Math.max(f.maxRaias || 5, maiorQtdRaias),
+          series: novasSeries,
+        };
+      });
+
+      const ultimaFase = fasesAtualizadas[fasesAtualizadas.length - 1];
+      return {
+        ...pr,
+        maxRaias: maiorQtdRaias,
+        series: ultimaFase ? ultimaFase.series : pr.series,
+        fases: fasesAtualizadas,
+      };
+    });
+
+    setAtletaPickerAtletismo(null);
+    setBuscaAtletaPicker('');
+  };
+
+  const handleRemoverRaiaAtletismo = async (
+    ch: ChaveamentoEventoItem,
+    provaNome: string,
+    faseNumero: number,
+    serieNum: number,
+    raiaNum: number
+  ) => {
+    await atualizarEstruturaProvaAtletismo(ch, provaNome, (pr) => {
+      const fasesBase = obterFasesNormalizadasProva(pr);
+      const fasesAtualizadas: FaseAtletismo[] = fasesBase.map((f) => {
+        if (f.numero !== faseNumero) return f;
+        return {
+          ...f,
+          series: f.series.map((s) => {
+            if (s.numero !== serieNum) return s;
+            const filtradas = s.raias
+              .filter((r) => r.raia !== raiaNum)
+              .map((r, idx) => ({ ...r, raia: idx + 1 }));
+            const vagasAjustadas =
+              s.vagasDiretas !== undefined
+                ? filtradas.length > 0
+                  ? Math.min(s.vagasDiretas, filtradas.length)
+                  : 0
+                : undefined;
+            return {
+              ...s,
+              ...(vagasAjustadas !== undefined ? { vagasDiretas: vagasAjustadas } : {}),
+              raias: filtradas,
+            };
+          }),
+        };
+      });
+
+      const ultimaFase = fasesAtualizadas[fasesAtualizadas.length - 1];
+      return {
+        ...pr,
+        series: ultimaFase ? ultimaFase.series : pr.series,
+        fases: fasesAtualizadas,
+      };
+    });
+  };
+
+  const handleMoverRaiaAtletismo = async (
+    ch: ChaveamentoEventoItem,
+    provaNome: string,
+    faseNumero: number,
+    serieNum: number,
+    raiaNum: number,
+    direcao: -1 | 1
+  ) => {
+    await atualizarEstruturaProvaAtletismo(ch, provaNome, (pr) => {
+      const fasesBase = obterFasesNormalizadasProva(pr);
+      const fasesAtualizadas: FaseAtletismo[] = fasesBase.map((f) => {
+        if (f.numero !== faseNumero) return f;
+        return {
+          ...f,
+          series: f.series.map((s) => {
+            if (s.numero !== serieNum) return s;
+            const idx = s.raias.findIndex((r) => r.raia === raiaNum);
+            const alvoIdx = idx + direcao;
+            if (idx < 0 || alvoIdx < 0 || alvoIdx >= s.raias.length) return s;
+            const copia = [...s.raias];
+            const temp = copia[idx];
+            copia[idx] = copia[alvoIdx];
+            copia[alvoIdx] = temp;
+            const renumeradas = copia.map((r, i) => ({ ...r, raia: i + 1 }));
+            return { ...s, raias: renumeradas };
+          }),
+        };
+      });
+
+      const ultimaFase = fasesAtualizadas[fasesAtualizadas.length - 1];
+      return {
+        ...pr,
+        series: ultimaFase ? ultimaFase.series : pr.series,
+        fases: fasesAtualizadas,
+      };
+    });
+  };
+
+  const handleAdicionarBateriaAtletismo = async (
+    ch: ChaveamentoEventoItem,
+    provaNome: string,
+    faseNumero: number
+  ) => {
+    await atualizarEstruturaProvaAtletismo(ch, provaNome, (pr) => {
+      const fasesBase = obterFasesNormalizadasProva(pr);
+      const fasesAtualizadas: FaseAtletismo[] = fasesBase.map((f) => {
+        if (f.numero !== faseNumero) return f;
+        const proximoNum = f.series.length + 1;
+        const novaSerie = {
+          numero: proximoNum,
+          nome: f.tipo === 'FINAL' ? `Final - Bateria ${proximoNum}` : `Bateria ${proximoNum}`,
+          fase: f.nome,
+          vagasDiretas: f.tipo === 'FINAL' ? 3 : 2,
+          raias: [],
+        };
+        return {
+          ...f,
+          series: [...f.series, novaSerie],
+        };
+      });
+
+      const ultimaFase = fasesAtualizadas[fasesAtualizadas.length - 1];
+      return {
+        ...pr,
+        series: ultimaFase ? ultimaFase.series : pr.series,
+        fases: fasesAtualizadas,
+      };
+    });
+  };
+
+  const handleRemoverBateriaAtletismo = async (
+    ch: ChaveamentoEventoItem,
+    provaNome: string,
+    faseNumero: number,
+    serieNum: number
+  ) => {
+    await atualizarEstruturaProvaAtletismo(ch, provaNome, (pr) => {
+      const fasesBase = obterFasesNormalizadasProva(pr);
+      const fasesAtualizadas: FaseAtletismo[] = fasesBase.map((f) => {
+        if (f.numero !== faseNumero || f.series.length <= 1) return f;
+        const restantes = f.series
+          .filter((s) => s.numero !== serieNum)
+          .map((s, idx) => ({
+            ...s,
+            numero: idx + 1,
+            nome: f.series.length - 1 === 1 && f.tipo === 'FINAL'
+              ? 'Final Direta (Bateria Única)'
+              : f.tipo === 'FINAL'
+              ? `Final - Bateria ${idx + 1}`
+              : `Bateria ${idx + 1}`,
+          }));
+        return { ...f, series: restantes };
+      });
+
+      const ultimaFase = fasesAtualizadas[fasesAtualizadas.length - 1];
+      return {
+        ...pr,
+        series: ultimaFase ? ultimaFase.series : pr.series,
+        fases: fasesAtualizadas,
+      };
+    });
+  };
+
+  const obterCandidatosAtletismo = (
+    ch: ChaveamentoEventoItem,
+    provaNome: string,
+    fase: FaseAtletismo
+  ) => {
+    const escolaMap = new Map(escolas.map((e) => [e.id, e]));
+    const alocadoNaFase = new Map<string, string>();
+    fase.series.forEach((s) => {
+      s.raias.forEach((r) => {
+        alocadoNaFase.set(r.atletaId, `${s.nome} • R${r.raia}`);
+      });
+    });
+
+    const candidatosMap = new Map<
+      string,
+      {
+        atletaId: string;
+        atletaNome: string;
+        escolaId: string;
+        escolaNome: string;
+        escolaSigla: string;
+        inscritoAtletismo: boolean;
+        inscritoNestaProva: boolean;
+        provasTexto: string;
+        alocacaoAtual?: string;
+      }
+    >();
+
+    atletas.forEach((atl) => {
+      if (atl.sexo !== ch.sexo) return;
+      const catAtl = JegdsRulesService.obterCategoriaAtleta(atl);
+      if (catAtl !== ch.categoria) return;
+      const esc = escolaMap.get(atl.escolaId);
+      const modAtl = (atl.modalidadesInscritas || []).find(
+        (m) => normalizarCodigoModalidade(m.modalidadeCodigo) === 'atletismo'
+      );
+      const provasList = modAtl?.provas || [];
+      const inscritoNestaProva = provasList.some(
+        (p) => p.trim().toLowerCase() === provaNome.trim().toLowerCase()
+      );
+      candidatosMap.set(atl.id, {
+        atletaId: atl.id,
+        atletaNome: atl.nomeCompleto,
+        escolaId: atl.escolaId,
+        escolaNome: esc?.nome || atl.escolaId,
+        escolaSigla: esc?.sigla || esc?.nome || 'ESCOLA',
+        inscritoAtletismo: Boolean(modAtl),
+        inscritoNestaProva,
+        provasTexto: provasList.join(', '),
+        alocacaoAtual: alocadoNaFase.get(atl.id),
+      });
+    });
+
+    // Garante também atletas que eventualmente já estejam em outras fases da prova
+    fase.series.forEach((s) => {
+      s.raias.forEach((r) => {
+        if (!candidatosMap.has(r.atletaId)) {
+          const esc = escolaMap.get(r.escolaId);
+          candidatosMap.set(r.atletaId, {
+            atletaId: r.atletaId,
+            atletaNome: r.atletaNome,
+            escolaId: r.escolaId,
+            escolaNome: r.escolaNome || esc?.nome || r.escolaId,
+            escolaSigla: r.escolaSigla || esc?.sigla || 'ESCOLA',
+            inscritoAtletismo: true,
+            inscritoNestaProva: true,
+            provasTexto: provaNome,
+            alocacaoAtual: alocadoNaFase.get(r.atletaId),
+          });
+        }
+      });
+    });
+
+    return Array.from(candidatosMap.values()).sort((a, b) => {
+      if (a.inscritoNestaProva !== b.inscritoNestaProva) return a.inscritoNestaProva ? -1 : 1;
+      if (a.inscritoAtletismo !== b.inscritoAtletismo) return a.inscritoAtletismo ? -1 : 1;
+      return a.atletaNome.localeCompare(b.atletaNome, 'pt-BR');
+    });
   };
 
   const getKeyProvaAtl = (chId: string, provaNome: string) => `${chId}__${provaNome}`;
@@ -1230,6 +1594,30 @@ export function PainelChaveamentoOficial({
                                 disabled={salvando}
                                 onClick={() => {
                                   const k = getKeyProvaAtl(ch.id, pr.prova);
+                                  setModoEdicaoAtletismo((prev) => (prev === k ? null : k));
+                                  setAtletaPickerAtletismo(null);
+                                  setBuscaAtletaPicker('');
+                                }}
+                                className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors ${
+                                  modoEdicaoAtletismo === getKeyProvaAtl(ch.id, pr.prova)
+                                    ? 'bg-amber-500 border-amber-500 text-white shadow-2xs'
+                                    : 'bg-white hover:bg-slate-50 border-slate-300 text-[#0F2540]'
+                                }`}
+                                title="Editar raias, adicionar participante, trocar atleta ou criar nova bateria"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>
+                                  {modoEdicaoAtletismo === getKeyProvaAtl(ch.id, pr.prova)
+                                    ? 'Concluir Edição'
+                                    : 'Editar Raias'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={salvando}
+                                onClick={() => {
+                                  const k = getKeyProvaAtl(ch.id, pr.prova);
                                   setEditorFinalistasAberto((prev) => (prev === k ? null : k));
                                 }}
                                 className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-[#0F2540] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -1460,123 +1848,369 @@ export function PainelChaveamentoOficial({
                           )}
 
                           <div className="space-y-3">
-                            {fases.map((fase) => (
-                              <div key={fase.numero} className="space-y-2 bg-white/70 rounded-xl p-3 border border-slate-200/70">
-                                <div className="flex items-center justify-between flex-wrap gap-2">
-                                  <span className="text-[11px] font-black uppercase text-[#0B4F35]">
-                                    {fase.numero}ª Fase · {fase.nome}
-                                  </span>
-                                  {fase.tipo === 'ELIMINATORIA' && (
-                                    <span className="text-[10px] font-semibold text-slate-500">
-                                      {fase.vagasPorTempo && fase.vagasPorTempo > 0
-                                        ? `Avançam por colocação (Q) + ${fase.vagasPorTempo} melhor(es) marca(s) geral(is) (q)`
-                                        : 'Regra proporcional: em bateria de 5 passam 3 (Q)'}
-                                    </span>
-                                  )}
-                                </div>
+                            {modoEdicaoAtletismo === getKeyProvaAtl(ch.id, pr.prova) && (
+                              <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900">
+                                <span className="font-bold">
+                                  ✏️ Modo Edição ativo: adicione novas raias, troque atletas de lugar ou crie uma bateria extra nesta prova.
+                                </span>
+                                <span className="text-[10px] font-semibold text-amber-700">
+                                  As alterações são salvas direto no banco e vão automaticamente para a Súmula de Pista.
+                                </span>
+                              </div>
+                            )}
 
-                                {fase.series.map((s) => (
-                                  <div key={s.numero} className="space-y-1.5">
-                                    <div className="flex items-center justify-between">
-                                      <p className="text-[11px] font-bold text-slate-600">{s.nome}</p>
-                                      {fase.tipo === 'ELIMINATORIA' && s.vagasDiretas && (
-                                        <span className="text-[10px] font-bold text-[#087A5B] bg-emerald-50 px-2 py-0.5 rounded-full">
-                                          Passam {s.vagasDiretas} direto{s.vagasDiretas > 1 ? 's' : ''} (de {s.raias.length})
-                                        </span>
+                            {fases.map((fase) => {
+                              const emEdicao = modoEdicaoAtletismo === getKeyProvaAtl(ch.id, pr.prova);
+                              const candidatosFase = emEdicao ? obterCandidatosAtletismo(ch, pr.prova, fase) : [];
+                              const termoBuscaPicker = buscaAtletaPicker.trim().toLowerCase();
+                              const candidatosFiltrados = termoBuscaPicker
+                                ? candidatosFase.filter(
+                                    (c) =>
+                                      c.atletaNome.toLowerCase().includes(termoBuscaPicker) ||
+                                      c.escolaNome.toLowerCase().includes(termoBuscaPicker) ||
+                                      c.escolaSigla.toLowerCase().includes(termoBuscaPicker)
+                                  )
+                                : candidatosFase;
+
+                              return (
+                                <div key={fase.numero} className="space-y-2 bg-white/70 rounded-xl p-3 border border-slate-200/70">
+                                  <div className="flex items-center justify-between flex-wrap gap-2">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="text-[11px] font-black uppercase text-[#0B4F35]">
+                                        {fase.numero}ª Fase · {fase.nome}
+                                      </span>
+                                      {emEdicao && (
+                                        <button
+                                          type="button"
+                                          disabled={salvando}
+                                          onClick={() => handleAdicionarBateriaAtletismo(ch, pr.prova, fase.numero)}
+                                          className="px-2 py-0.5 rounded-lg bg-[#0F2540] hover:bg-[#17355A] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                        >
+                                          <Plus className="w-3 h-3" />
+                                          <span>Nova Bateria</span>
+                                        </button>
                                       )}
                                     </div>
-                                    {s.raias.map((r) => (
-                                      <div
-                                        key={r.raia}
-                                        className={`grid grid-cols-12 gap-2 items-center px-3 py-2 rounded-lg text-xs border ${
-                                          r.classificado
-                                            ? 'bg-emerald-50/70 border-emerald-200'
-                                            : 'bg-white border-slate-100'
-                                        }`}
-                                      >
-                                        <span className="col-span-2 sm:col-span-1 font-black text-[#00A878]">
-                                          {pr.provaEmRaias === false ? `#${r.raia}` : `R${r.raia}`}
-                                        </span>
-                                        <div
-                                          className={
-                                            fase.tipo === 'ELIMINATORIA'
-                                              ? 'col-span-10 sm:col-span-5 min-w-0'
-                                              : 'col-span-10 sm:col-span-7 min-w-0'
-                                          }
-                                        >
+                                    {fase.tipo === 'ELIMINATORIA' && (
+                                      <span className="text-[10px] font-semibold text-slate-500">
+                                        {fase.vagasPorTempo && fase.vagasPorTempo > 0
+                                          ? `Avançam por colocação (Q) + ${fase.vagasPorTempo} melhor(es) marca(s) geral(is) (q)`
+                                          : 'Regra proporcional: em bateria de 5 passam 3 (Q)'}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {fase.series.map((s) => {
+                                    const pickerAtivoAqui =
+                                      emEdicao &&
+                                      atletaPickerAtletismo?.chId === ch.id &&
+                                      atletaPickerAtletismo?.provaNome === pr.prova &&
+                                      atletaPickerAtletismo?.faseNumero === fase.numero &&
+                                      atletaPickerAtletismo?.serieNum === s.numero;
+
+                                    return (
+                                      <div key={s.numero} className="space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                          <p className="text-[11px] font-bold text-slate-600">{s.nome}</p>
                                           <div className="flex items-center gap-1.5 flex-wrap">
-                                            <span className="font-bold text-[#0F2540]">
-                                              {r.atletaNome}
-                                            </span>
-                                            {r.classificado && (
-                                              <span className="px-1.5 py-0.5 rounded bg-[#00A878] text-white text-[9px] font-black">
-                                                {r.tipoClassificacao || 'Q'}
+                                            {fase.tipo === 'ELIMINATORIA' && Boolean(s.vagasDiretas) && (
+                                              <span className="text-[10px] font-bold text-[#087A5B] bg-emerald-50 px-2 py-0.5 rounded-full">
+                                                Passam {s.vagasDiretas} direto{(s.vagasDiretas || 0) > 1 ? 's' : ''} (de {s.raias.length})
                                               </span>
                                             )}
+                                            {emEdicao && (
+                                              <>
+                                                <button
+                                                  type="button"
+                                                  disabled={salvando}
+                                                  onClick={() => {
+                                                    setAtletaPickerAtletismo(
+                                                      pickerAtivoAqui && atletaPickerAtletismo?.raiaNum === undefined
+                                                        ? null
+                                                        : {
+                                                            chId: ch.id,
+                                                            provaNome: pr.prova,
+                                                            faseNumero: fase.numero,
+                                                            serieNum: s.numero,
+                                                          }
+                                                    );
+                                                    setBuscaAtletaPicker('');
+                                                  }}
+                                                  className="px-2.5 py-1 rounded-lg bg-[#00A878] hover:bg-[#087A5B] text-white text-[10px] font-black flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                                >
+                                                  <UserPlus className="w-3 h-3" />
+                                                  <span>+ Adicionar Raia (R{s.raias.length + 1})</span>
+                                                </button>
+                                                {fase.series.length > 1 && s.raias.length === 0 && (
+                                                  <button
+                                                    type="button"
+                                                    disabled={salvando}
+                                                    onClick={() =>
+                                                      handleRemoverBateriaAtletismo(ch, pr.prova, fase.numero, s.numero)
+                                                    }
+                                                    className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                                  >
+                                                    <Trash2 className="w-3 h-3" />
+                                                    <span>Excluir Bateria</span>
+                                                  </button>
+                                                )}
+                                              </>
+                                            )}
                                           </div>
-                                          <p className="text-[11px] font-medium text-slate-500">
-                                            {r.escolaNome ? `${r.escolaNome} (${r.escolaSigla})` : r.escolaSigla}
-                                          </p>
                                         </div>
-                                        {fase.tipo === 'ELIMINATORIA' && (
-                                          <div className="col-span-12 sm:col-span-2 flex justify-start sm:justify-center">
-                                            <button
-                                              type="button"
-                                              onClick={() => toggleFinalistaAtletismo(ch.id, pr, r.atletaId)}
-                                              className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
-                                                obterSelecionadosProva(ch.id, pr).includes(r.atletaId)
-                                                  ? 'bg-[#00A878] border-[#00A878] text-white'
-                                                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-[#00A878]'
-                                              }`}
-                                              title="Marcar atleta para ir direto para a Final"
-                                            >
-                                              <Check className="w-3 h-3" />
-                                              <span>Finalista</span>
-                                            </button>
+
+                                        {pickerAtivoAqui && (
+                                          <div className="bg-emerald-50/70 border-2 border-[#00A878]/50 rounded-xl p-3 space-y-2.5">
+                                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                              <p className="text-[11px] font-black text-[#0F2540]">
+                                                {atletaPickerAtletismo?.raiaNum !== undefined
+                                                  ? `Substituir participante da ${pr.provaEmRaias === false ? `#${atletaPickerAtletismo.raiaNum}` : `Raia R${atletaPickerAtletismo.raiaNum}`} (${s.nome})`
+                                                  : `Adicionar participante na nova ${pr.provaEmRaias === false ? `#${s.raias.length + 1}` : `Raia R${s.raias.length + 1}`} (${s.nome})`}
+                                              </p>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setAtletaPickerAtletismo(null);
+                                                  setBuscaAtletaPicker('');
+                                                }}
+                                                className="text-slate-500 hover:text-slate-800 p-1 rounded cursor-pointer"
+                                                title="Fechar seletor"
+                                              >
+                                                <X className="w-3.5 h-3.5" />
+                                              </button>
+                                            </div>
+                                            <input
+                                              type="text"
+                                              value={buscaAtletaPicker}
+                                              onChange={(e) => setBuscaAtletaPicker(e.target.value)}
+                                              placeholder="Buscar aluno ou escola da categoria..."
+                                              className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-[#0F2540] outline-none focus:border-[#00A878]"
+                                            />
+                                            <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
+                                              {candidatosFiltrados.length === 0 ? (
+                                                <p className="col-span-full text-[11px] text-slate-500 py-2 text-center">
+                                                  Nenhum atleta encontrado para {ch.categoria} · {ch.sexo}.
+                                                </p>
+                                              ) : (
+                                                candidatosFiltrados.map((cand) => {
+                                                  const jaNestaSerie = s.raias.some((r) => r.atletaId === cand.atletaId);
+                                                  return (
+                                                    <button
+                                                      key={cand.atletaId}
+                                                      type="button"
+                                                      disabled={salvando || jaNestaSerie}
+                                                      onClick={() =>
+                                                        handleSelecionarAtletaRaiaAtletismo(
+                                                          ch,
+                                                          pr.prova,
+                                                          fase.numero,
+                                                          s.numero,
+                                                          atletaPickerAtletismo?.raiaNum,
+                                                          cand
+                                                        )
+                                                      }
+                                                      className={`text-left px-2.5 py-2 rounded-lg border text-[11px] transition-all flex items-center justify-between gap-2 ${
+                                                        jaNestaSerie
+                                                          ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                                          : 'bg-white hover:bg-emerald-50 border-slate-200 hover:border-[#00A878] text-[#0F2540] cursor-pointer'
+                                                      }`}
+                                                    >
+                                                      <div className="min-w-0">
+                                                        <p className="font-bold truncate">{cand.atletaNome}</p>
+                                                        <p className="text-[10px] text-slate-500 truncate">
+                                                          {cand.escolaSigla}
+                                                          {cand.provasTexto ? ` • ${cand.provasTexto}` : ''}
+                                                        </p>
+                                                      </div>
+                                                      <div className="shrink-0 flex flex-col items-end gap-0.5">
+                                                        {cand.inscritoNestaProva ? (
+                                                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-[#087A5B] text-[9px] font-black">
+                                                            {pr.prova}
+                                                          </span>
+                                                        ) : cand.inscritoAtletismo ? (
+                                                          <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 text-[9px] font-bold">
+                                                            Atletismo
+                                                          </span>
+                                                        ) : (
+                                                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[9px] font-semibold">
+                                                            Categoria
+                                                          </span>
+                                                        )}
+                                                        {cand.alocacaoAtual && (
+                                                          <span className="text-[9px] font-semibold text-amber-700">
+                                                            {cand.alocacaoAtual}
+                                                          </span>
+                                                        )}
+                                                      </div>
+                                                    </button>
+                                                  );
+                                                })
+                                              )}
+                                            </div>
                                           </div>
                                         )}
-                                        <input
-                                          type="text"
-                                          defaultValue={r.marca}
-                                          placeholder="Tempo / Marca"
-                                          onBlur={(e) =>
-                                            handleAtualizarRaiaAtletismo(
-                                              ch,
-                                              pr.prova,
-                                              fase.numero,
-                                              s.numero,
-                                              r.raia,
-                                              'marca',
-                                              e.target.value
-                                            )
-                                          }
-                                          className="col-span-6 sm:col-span-2 px-2 py-1 rounded border border-slate-200 text-xs bg-white"
-                                        />
-                                        <input
-                                          type="number"
-                                          min={1}
-                                          max={30}
-                                          defaultValue={r.posicao ?? ''}
-                                          placeholder="Pos."
-                                          onBlur={(e) =>
-                                            handleAtualizarRaiaAtletismo(
-                                              ch,
-                                              pr.prova,
-                                              fase.numero,
-                                              s.numero,
-                                              r.raia,
-                                              'posicao',
-                                              e.target.value
-                                            )
-                                          }
-                                          className="col-span-6 sm:col-span-2 px-2 py-1 rounded border border-slate-200 text-xs bg-white"
-                                        />
+
+                                        {s.raias.length === 0 && (
+                                          <div className="px-3 py-2.5 rounded-lg border border-dashed border-slate-200 bg-white/60 text-[11px] text-slate-500 text-center">
+                                            Nenhuma raia nesta bateria. Clique em &quot;+ Adicionar Raia&quot; acima para incluir atletas.
+                                          </div>
+                                        )}
+
+                                        {s.raias.map((r, rIdx) => (
+                                          <div
+                                            key={`${r.raia}-${r.atletaId}`}
+                                            className={`grid grid-cols-12 gap-2 items-center px-3 py-2 rounded-lg text-xs border ${
+                                              r.classificado
+                                                ? 'bg-emerald-50/70 border-emerald-200'
+                                                : 'bg-white border-slate-100'
+                                            }`}
+                                          >
+                                            <span className="col-span-2 sm:col-span-1 font-black text-[#00A878]">
+                                              {pr.provaEmRaias === false ? `#${r.raia}` : `R${r.raia}`}
+                                            </span>
+                                            <div
+                                              className={
+                                                emEdicao
+                                                  ? 'col-span-10 sm:col-span-4 min-w-0'
+                                                  : fase.tipo === 'ELIMINATORIA'
+                                                  ? 'col-span-10 sm:col-span-5 min-w-0'
+                                                  : 'col-span-10 sm:col-span-7 min-w-0'
+                                              }
+                                            >
+                                              <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span className="font-bold text-[#0F2540]">
+                                                  {r.atletaNome}
+                                                </span>
+                                                {r.classificado && (
+                                                  <span className="px-1.5 py-0.5 rounded bg-[#00A878] text-white text-[9px] font-black">
+                                                    {r.tipoClassificacao || 'Q'}
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <p className="text-[11px] font-medium text-slate-500">
+                                                {r.escolaNome ? `${r.escolaNome} (${r.escolaSigla})` : r.escolaSigla}
+                                              </p>
+                                            </div>
+
+                                            {emEdicao ? (
+                                              <div className="col-span-12 sm:col-span-3 flex items-center gap-1 flex-wrap justify-start sm:justify-center">
+                                                <button
+                                                  type="button"
+                                                  disabled={salvando}
+                                                  onClick={() => {
+                                                    setAtletaPickerAtletismo({
+                                                      chId: ch.id,
+                                                      provaNome: pr.prova,
+                                                      faseNumero: fase.numero,
+                                                      serieNum: s.numero,
+                                                      raiaNum: r.raia,
+                                                    });
+                                                    setBuscaAtletaPicker('');
+                                                  }}
+                                                  className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                                  title="Colocar outro participante no lugar deste"
+                                                >
+                                                  <ArrowLeftRight className="w-3 h-3" />
+                                                  <span>Trocar</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  disabled={salvando || rIdx === 0}
+                                                  onClick={() =>
+                                                    handleMoverRaiaAtletismo(ch, pr.prova, fase.numero, s.numero, r.raia, -1)
+                                                  }
+                                                  className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 disabled:opacity-30 cursor-pointer"
+                                                  title="Subir raia"
+                                                >
+                                                  <ChevronUp className="w-3 h-3" />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  disabled={salvando || rIdx === s.raias.length - 1}
+                                                  onClick={() =>
+                                                    handleMoverRaiaAtletismo(ch, pr.prova, fase.numero, s.numero, r.raia, 1)
+                                                  }
+                                                  className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 disabled:opacity-30 cursor-pointer"
+                                                  title="Descer raia"
+                                                >
+                                                  <ChevronDown className="w-3 h-3" />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  disabled={salvando}
+                                                  onClick={() =>
+                                                    handleRemoverRaiaAtletismo(ch, pr.prova, fase.numero, s.numero, r.raia)
+                                                  }
+                                                  className="p-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 cursor-pointer disabled:opacity-50"
+                                                  title="Remover raia"
+                                                >
+                                                  <Trash2 className="w-3 h-3" />
+                                                </button>
+                                              </div>
+                                            ) : (
+                                              fase.tipo === 'ELIMINATORIA' && (
+                                                <div className="col-span-12 sm:col-span-2 flex justify-start sm:justify-center">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => toggleFinalistaAtletismo(ch.id, pr, r.atletaId)}
+                                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                                                      obterSelecionadosProva(ch.id, pr).includes(r.atletaId)
+                                                        ? 'bg-[#00A878] border-[#00A878] text-white'
+                                                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-[#00A878]'
+                                                    }`}
+                                                    title="Marcar atleta para ir direto para a Final"
+                                                  >
+                                                    <Check className="w-3 h-3" />
+                                                    <span>Finalista</span>
+                                                  </button>
+                                                </div>
+                                              )
+                                            )}
+
+                                            <input
+                                              type="text"
+                                              defaultValue={r.marca}
+                                              placeholder="Tempo / Marca"
+                                              onBlur={(e) =>
+                                                handleAtualizarRaiaAtletismo(
+                                                  ch,
+                                                  pr.prova,
+                                                  fase.numero,
+                                                  s.numero,
+                                                  r.raia,
+                                                  'marca',
+                                                  e.target.value
+                                                )
+                                              }
+                                              className="col-span-6 sm:col-span-2 px-2 py-1 rounded border border-slate-200 text-xs bg-white"
+                                            />
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              max={30}
+                                              defaultValue={r.posicao ?? ''}
+                                              placeholder="Pos."
+                                              onBlur={(e) =>
+                                                handleAtualizarRaiaAtletismo(
+                                                  ch,
+                                                  pr.prova,
+                                                  fase.numero,
+                                                  s.numero,
+                                                  r.raia,
+                                                  'posicao',
+                                                  e.target.value
+                                                )
+                                              }
+                                              className="col-span-6 sm:col-span-2 px-2 py-1 rounded border border-slate-200 text-xs bg-white"
+                                            />
+                                          </div>
+                                        ))}
                                       </div>
-                                    ))}
-                                  </div>
-                                ))}
-                              </div>
-                            ))}
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       );
