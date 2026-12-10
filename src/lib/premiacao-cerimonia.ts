@@ -125,6 +125,7 @@ export function construirFilaPodiosCerimonia(
   const toDegrau = (m?: MedalhaEventoItem): DegrauPodio | null => {
     if (!m) return null;
     return {
+      medalhaId: m.id,
       escolaId: m.escolaId,
       escolaNome: m.escolaNome,
       escolaSigla: m.escolaSigla || m.escolaNome,
@@ -162,6 +163,77 @@ export function construirFilaPodiosCerimonia(
   }
 
   return resultado;
+}
+
+function chavePodioCerimonia(p: PodioCerimoniaItem): string {
+  return `${normalizarTextoChave(p.modalidadeNome)}__${normalizarTextoChave(p.categoria)}__${normalizarTextoChave(p.sexo)}__${normalizarTextoChave(p.prova)}`;
+}
+
+function idsMedalhasPodio(p: PodioCerimoniaItem): string[] {
+  return [p.ouro?.medalhaId, p.prata?.medalhaId, p.bronze?.medalhaId].filter(
+    (x): x is string => Boolean(x)
+  );
+}
+
+/**
+ * Mescla a fila customizada do localStorage com os dados atuais do banco (filaDoBanco),
+ * preservando ordem e checkbox `incluido`, mas refletindo qualquer edição feita em MedalhaEvento.
+ */
+export function mesclarFilaCerimoniaComBanco(
+  filaSalva: PodioCerimoniaItem[],
+  filaDoBanco: PodioCerimoniaItem[]
+): PodioCerimoniaItem[] {
+  const usadosBanco = new Set<string>();
+  const atualizarDegrau = (
+    atual: DegrauPodio | null | undefined,
+    salvo: DegrauPodio | null | undefined
+  ): DegrauPodio | null => {
+    if (!atual) return null;
+    const mesmoAtleta =
+      salvo &&
+      salvo.escolaId === atual.escolaId &&
+      normalizarTextoChave(salvo.atletaNome) === normalizarTextoChave(atual.atletaNome);
+    return {
+      ...atual,
+      marca: mesmoAtleta ? salvo?.marca : atual.marca,
+    };
+  };
+
+  const combinada = filaSalva.map((itemSalvo) => {
+    const idsSalvos = idsMedalhasPodio(itemSalvo);
+    let bancoMatch =
+      idsSalvos.length > 0
+        ? filaDoBanco.find((b) =>
+            idsMedalhasPodio(b).some((idB) => idsSalvos.includes(idB))
+          )
+        : undefined;
+    if (!bancoMatch) {
+      const chS = chavePodioCerimonia(itemSalvo);
+      bancoMatch = filaDoBanco.find((b) => chavePodioCerimonia(b) === chS);
+    }
+    if (!bancoMatch) {
+      return itemSalvo;
+    }
+    usadosBanco.add(bancoMatch.id);
+    return {
+      ...itemSalvo,
+      modalidadeCodigo: bancoMatch.modalidadeCodigo,
+      modalidadeNome: bancoMatch.modalidadeNome,
+      categoria: bancoMatch.categoria,
+      sexo: bancoMatch.sexo,
+      prova: bancoMatch.prova,
+      ouro: atualizarDegrau(bancoMatch.ouro, itemSalvo.ouro) || bancoMatch.ouro,
+      prata: atualizarDegrau(bancoMatch.prata, itemSalvo.prata),
+      bronze: atualizarDegrau(bancoMatch.bronze, itemSalvo.bronze),
+    };
+  });
+
+  for (const b of filaDoBanco) {
+    if (!usadosBanco.has(b.id)) {
+      combinada.push(b);
+    }
+  }
+  return combinada;
 }
 
 /**
@@ -644,6 +716,15 @@ export function gerarArquivoHtmlCerimonia(
     transition: opacity 0.3s ease;
   }
   #hud.oculto { opacity: 0; pointer-events: none; }
+  #btn-mostrar-hud {
+    position: fixed; bottom: 12px; right: 12px; z-index: 90;
+    display: none; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+    background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255,255,255,0.18);
+    color: rgba(255,255,255,0.8); font-size: 11px; font-weight: 700; cursor: pointer;
+    opacity: 0.3; transition: opacity 0.2s;
+  }
+  #btn-mostrar-hud:hover { opacity: 1; background: rgba(15, 23, 42, 0.9); }
+  #btn-mostrar-hud.visivel { display: inline-flex; }
   .btn-hud {
     border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1);
     color: #fff; padding: 6px 12px; border-radius: 999px; font-weight: 700; cursor: pointer;
@@ -722,8 +803,9 @@ export function gerarArquivoHtmlCerimonia(
       Vídeo Fundo
       <input type="file" accept="video/*" style="display:none" onchange="carregarVideoLocal(this)" />
     </label>
-    <button class="btn-hud" onclick="toggleHud()" title="Tecla H para mostrar/ocultar">Ocultar (H)</button>
+    <button class="btn-hud" onclick="toggleHud()" title="Tecla H para mostrar/esconder este menu">Esconder Menu (H)</button>
   </div>
+  <button id="btn-mostrar-hud" onclick="toggleHud()" title="Mostrar controles (H)">Mostrar Menu</button>
 </div>
 
 <script id="dados-cerimonia" type="application/json">${payloadSeguro}</script>
@@ -954,7 +1036,10 @@ export function gerarArquivoHtmlCerimonia(
     else document.exitFullscreen().catch(() => {});
   };
   window.toggleHud = function() {
-    document.getElementById('hud').classList.toggle('oculto');
+    const hudEl = document.getElementById('hud');
+    const btnShow = document.getElementById('btn-mostrar-hud');
+    const oculto = hudEl.classList.toggle('oculto');
+    if (btnShow) btnShow.classList.toggle('visivel', oculto);
   };
   window.carregarVideoLocal = function(input) {
     const file = input.files && input.files[0];

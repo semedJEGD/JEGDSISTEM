@@ -22,6 +22,8 @@ import {
   Trophy,
   Medal,
   RefreshCw,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { JegdStorage } from '@/lib/storage';
 import { EventosBundle, PartidaEventoItem, LinhaClassificacao } from '@/types/eventos';
@@ -41,6 +43,7 @@ import {
 } from '@/components/eventos/CardPodioJornalistico';
 import {
   construirFilaPodiosCerimonia,
+  mesclarFilaCerimoniaComBanco,
   PodioCerimoniaItem,
 } from '@/lib/premiacao-cerimonia';
 import { ApresentacaoPremiacaoOverlay } from '@/app/admin/dashboard/components/ApresentacaoPremiacaoOverlay';
@@ -483,19 +486,7 @@ export default function TelaoEventosPage() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            const chavesExistentes = new Set(
-              parsed.map(
-                (p: PodioCerimoniaItem) =>
-                  `${p.modalidadeNome.toLowerCase()}__${p.categoria}__${p.sexo}__${(p.prova || '').toLowerCase()}`
-              )
-            );
-            const novos = baseBanco.filter(
-              (b) =>
-                !chavesExistentes.has(
-                  `${b.modalidadeNome.toLowerCase()}__${b.categoria}__${b.sexo}__${(b.prova || '').toLowerCase()}`
-                )
-            );
-            setFilaPremiacao(novos.length > 0 ? [...parsed, ...novos] : parsed);
+            setFilaPremiacao(mesclarFilaCerimoniaComBanco(parsed, baseBanco));
             setModoPremiacaoAtivo(true);
             return;
           }
@@ -1530,7 +1521,32 @@ export default function TelaoEventosPage() {
           {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           <span>{isFullscreen ? 'Sair' : 'Tela Cheia'}</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMostrarControles(false);
+            setMostrarFiltroMods(false);
+          }}
+          className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          title="Esconder menu de controle"
+        >
+          <EyeOff className="w-3.5 h-3.5" />
+          <span>Esconder Menu</span>
+        </button>
       </div>
+
+      {!mostrarControles && (
+        <button
+          type="button"
+          onClick={() => setMostrarControles(true)}
+          className="fixed bottom-3 right-3 z-[140] px-2.5 py-1.5 rounded-full bg-black/50 hover:bg-black/85 text-white text-[11px] font-bold flex items-center gap-1.5 border border-white/15 opacity-25 hover:opacity-100 transition-opacity cursor-pointer"
+          title="Mostrar menu de controle"
+        >
+          <Eye className="w-3.5 h-3.5" />
+          <span>Mostrar Menu</span>
+        </button>
+      )}
 
       {/* MODO CERIMÔNIA DE PREMIAÇÃO NO TELÃO */}
       {modoPremiacaoAtivo && (

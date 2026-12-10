@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { sincronizarNoticiasEAvisosDaMedalha } from '@/lib/medalha-sync';
 
 export const dynamic = 'force-dynamic';
 export const preferredRegion = ['gru1'];
@@ -479,9 +480,28 @@ export async function PATCH(request: Request) {
       case 'artilharia':
         result = await prisma.artilhariaEvento.update({ where: { id }, data: dados });
         break;
-      case 'medalha':
-        result = await prisma.medalhaEvento.update({ where: { id }, data: dados });
+      case 'medalha': {
+        const medalhaAntes = await prisma.medalhaEvento.findUnique({ where: { id } });
+        const updateData: Record<string, any> = { ...dados };
+        if (updateData.escolaId && (!updateData.escolaNome || !updateData.escolaSigla)) {
+          const esc = await prisma.escola.findUnique({
+            where: { id: updateData.escolaId },
+            select: { nome: true, sigla: true },
+          });
+          if (esc) {
+            updateData.escolaNome = esc.nome;
+            updateData.escolaSigla = esc.sigla || esc.nome;
+          }
+        }
+        result = await prisma.medalhaEvento.update({ where: { id }, data: updateData });
+        if (medalhaAntes) {
+          await sincronizarNoticiasEAvisosDaMedalha(prisma, {
+            medalhaAntes,
+            medalhaDepois: result,
+          });
+        }
         break;
+      }
       case 'aviso':
         result = await prisma.avisoTelao.update({ where: { id }, data: dados });
         break;
@@ -542,9 +562,17 @@ export async function DELETE(request: Request) {
       case 'artilharia':
         await prisma.artilhariaEvento.delete({ where: { id } });
         break;
-      case 'medalha':
+      case 'medalha': {
+        const medalhaAntes = await prisma.medalhaEvento.findUnique({ where: { id } });
         await prisma.medalhaEvento.delete({ where: { id } });
+        if (medalhaAntes) {
+          await sincronizarNoticiasEAvisosDaMedalha(prisma, {
+            medalhaAntes,
+            medalhaDepois: null,
+          });
+        }
         break;
+      }
       case 'aviso':
         await prisma.avisoTelao.delete({ where: { id } });
         break;

@@ -4,6 +4,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { Trophy } from 'lucide-react';
 
 export interface DegrauPodio {
+  medalhaId?: string;
   escolaId?: string;
   escolaNome: string;
   escolaSigla: string;

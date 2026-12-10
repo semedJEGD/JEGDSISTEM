@@ -21,6 +21,7 @@ import { Atleta, Escola } from '@/types/jegd';
 import { MedalhaEventoItem } from '@/types/eventos';
 import {
   CATEGORIAS_EVENTOS,
+  EventosApi,
   MODALIDADES_EVENTOS_OPCOES,
   formatarDataBR,
 } from '@/lib/eventos-service';
@@ -29,6 +30,7 @@ import {
   degrauTemConteudo,
   gerarArquivoHtmlCerimonia,
   gerarPdfRoteiroCerimonia,
+  mesclarFilaCerimoniaComBanco,
   ModoIntervaloCerimonia,
   PodioCerimoniaItem,
 } from '@/lib/premiacao-cerimonia';
@@ -42,6 +44,7 @@ interface CerimoniaPremiacaoPainelProps {
   medalhas: MedalhaEventoItem[];
   escolas: Escola[];
   atletas: Atleta[];
+  onMedalhaAtualizada?: () => Promise<void> | void;
 }
 
 export function CerimoniaPremiacaoPainel({
@@ -51,6 +54,7 @@ export function CerimoniaPremiacaoPainel({
   medalhas,
   escolas,
   atletas,
+  onMedalhaAtualizada,
 }: CerimoniaPremiacaoPainelProps) {
   const storageKey = `jegds_cerimonia_fila_v1_${municipioId || 'default'}`;
 
@@ -58,6 +62,7 @@ export function CerimoniaPremiacaoPainel({
   const [modoIntervalo, setModoIntervalo] = useState<ModoIntervaloCerimonia>('MISTO');
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [rascunho, setRascunho] = useState<PodioCerimoniaItem | null>(null);
+  const [salvandoEdicao, setSalvandoEdicao] = useState(false);
   const [apresentando, setApresentando] = useState(false);
   const [podioInicialId, setPodioInicialId] = useState<string | null>(null);
   const [filtroData, setFiltroData] = useState<string>('TODAS');
@@ -82,21 +87,7 @@ export function CerimoniaPremiacaoPainel({
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Mescla automaticamente novos pódios lançados depois no banco que ainda não existam pelo prefixo da chave
-          const chavesExistentes = new Set(
-            parsed.map(
-              (p: PodioCerimoniaItem) =>
-                `${p.modalidadeNome.toLowerCase()}__${p.categoria}__${p.sexo}__${(p.prova || '').toLowerCase()}`
-            )
-          );
-          const novos = filaDoBanco.filter(
-            (b) =>
-              !chavesExistentes.has(
-                `${b.modalidadeNome.toLowerCase()}__${b.categoria}__${b.sexo}__${(b.prova || '').toLowerCase()}`
-              )
-          );
-          const combinada = novos.length > 0 ? [...parsed, ...novos] : parsed;
-          setFila(combinada);
+          setFila(mesclarFilaCerimoniaComBanco(parsed, filaDoBanco));
           setQueueCustomizada(true);
           return;
         }
@@ -179,8 +170,78 @@ export function CerimoniaPremiacaoPainel({
     setRascunho(null);
   };
 
-  const salvarEdicao = () => {
-    if (!rascunho) return;
+  const salvarEdicao = async () => {
+    if (!rascunho || salvandoEdicao) return;
+    const itemAnterior = fila.find((p) => p.id === rascunho.id);
+    const temVinculoBanco = Boolean(
+      itemAnterior?.ouro?.medalhaId ||
+        itemAnterior?.prata?.medalhaId ||
+        itemAnterior?.bronze?.medalhaId
+    );
+
+    if (temVinculoBanco && itemAnterior) {
+      setSalvandoEdicao(true);
+      try {
+        const posicoes = [
+          { key: 'ouro' as const, tipo: 'OURO' as const },
+          { key: 'prata' as const, tipo: 'PRATA' as const },
+          { key: 'bronze' as const, tipo: 'BRONZE' as const },
+        ];
+        for (const pos of posicoes) {
+          const ant = itemAnterior[pos.key];
+          const nov = rascunho[pos.key];
+          const idExistente = ant?.medalhaId || nov?.medalhaId;
+
+          if (idExistente && !nov) {
+            await EventosApi.excluir('medalha', idExistente);
+          } else if (idExistente && nov) {
+            const escObj = nov.escolaId ? escolas.find((e) => e.id === nov.escolaId) : undefined;
+            const resAtual = await EventosApi.atualizar('medalha', idExistente, {
+              escolaId: nov.escolaId || escObj?.id,
+              escolaNome: escObj?.nome || nov.escolaNome || nov.escolaSigla,
+              escolaSigla: nov.escolaSigla || escObj?.sigla || escObj?.nome || nov.escolaNome,
+              modalidadeCodigo: rascunho.modalidadeCodigo,
+              modalidadeNome: rascunho.modalidadeNome,
+              categoria: rascunho.categoria,
+              sexo: rascunho.sexo,
+              prova: rascunho.prova?.trim() || null,
+              atletaNome: nov.atletaNome?.trim() || null,
+            });
+            if (resAtual?.id && rascunho[pos.key]) {
+              rascunho[pos.key]!.medalhaId = resAtual.id;
+            }
+          } else if (!idExistente && nov && (nov.escolaId || nov.escolaNome || nov.atletaNome)) {
+            const escObj = nov.escolaId ? escolas.find((e) => e.id === nov.escolaId) : undefined;
+            const novaMed = await EventosApi.criar('medalha', {
+              municipioId,
+              escolaId: nov.escolaId || escObj?.id || itemAnterior.ouro.escolaId || 'geral',
+              escolaNome: escObj?.nome || nov.escolaNome || nov.escolaSigla,
+              escolaSigla: nov.escolaSigla || escObj?.sigla || escObj?.nome || nov.escolaNome,
+              modalidadeCodigo: rascunho.modalidadeCodigo,
+              modalidadeNome: rascunho.modalidadeNome,
+              categoria: rascunho.categoria,
+              sexo: rascunho.sexo,
+              prova: rascunho.prova?.trim() || null,
+              tipo: pos.tipo,
+              atletaNome: nov.atletaNome?.trim() || null,
+            });
+            if (novaMed?.id && rascunho[pos.key]) {
+              rascunho[pos.key]!.medalhaId = novaMed.id;
+            }
+          }
+        }
+        salvarFila(fila.map((p) => (p.id === rascunho.id ? rascunho : p)));
+        setEditandoId(null);
+        setRascunho(null);
+        await onMedalhaAtualizada?.();
+      } catch (err: any) {
+        alert(err?.message || 'Erro ao sincronizar edição da medalha com notícias e telão');
+      } finally {
+        setSalvandoEdicao(false);
+      }
+      return;
+    }
+
     salvarFila(fila.map((p) => (p.id === rascunho.id ? rascunho : p)));
     setEditandoId(null);
     setRascunho(null);
@@ -420,10 +481,11 @@ export function CerimoniaPremiacaoPainel({
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
+                            disabled={salvandoEdicao}
                             onClick={salvarEdicao}
-                            className="px-3 py-1 rounded-lg bg-[#00A878] hover:bg-[#087A5B] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                            className="px-3 py-1 rounded-lg bg-[#00A878] hover:bg-[#087A5B] disabled:opacity-50 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                           >
-                            <Check className="w-3.5 h-3.5" /> Salvar na Fila
+                            <Check className="w-3.5 h-3.5" /> {salvandoEdicao ? 'Salvando...' : 'Salvar e Sincronizar'}
                           </button>
                           <button
                             type="button"

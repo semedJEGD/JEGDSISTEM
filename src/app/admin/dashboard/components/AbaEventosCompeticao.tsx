@@ -136,6 +136,9 @@ export function AbaEventosCompeticao({
   const [editMedAtleta, setEditMedAtleta] = useState('');
   const [editMedProva, setEditMedProva] = useState('');
   const [editMedTipo, setEditMedTipo] = useState<'OURO' | 'PRATA' | 'BRONZE'>('OURO');
+  const [editMedEscolaId, setEditMedEscolaId] = useState('');
+  const [editMedCat, setEditMedCat] = useState('INFANTIL');
+  const [editMedSexo, setEditMedSexo] = useState('MASCULINO');
 
   const [avisoTitulo, setAvisoTitulo] = useState('');
   const [avisoMensagem, setAvisoMensagem] = useState('');
@@ -504,10 +507,20 @@ export function AbaEventosCompeticao({
   const handleSalvarEdicaoMedalha = async (id: string) => {
     try {
       setSalvando(true);
+      const esc = escolas.find((e) => e.id === editMedEscolaId);
       await EventosApi.atualizar('medalha', id, {
         atletaNome: editMedAtleta.trim() || null,
         prova: editMedProva.trim() || null,
         tipo: editMedTipo,
+        ...(esc
+          ? {
+              escolaId: esc.id,
+              escolaNome: esc.nome,
+              escolaSigla: esc.sigla || esc.nome,
+            }
+          : {}),
+        categoria: editMedCat,
+        sexo: editMedSexo,
       });
       setEditMedId(null);
       await carregarDados();
@@ -1308,6 +1321,7 @@ export function AbaEventosCompeticao({
             medalhas={bundle.medalhas}
             escolas={escolas}
             atletas={atletas}
+            onMedalhaAtualizada={carregarDados}
           />
 
           {/* Lançador de Pódio Completo + Manchete Jornalística + Prévia Animada */}
@@ -1587,7 +1601,23 @@ export function AbaEventosCompeticao({
                                 m.atletaNome || <span className="text-slate-400 font-medium">Equipe ({m.escolaSigla || m.escolaNome})</span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-slate-600 font-semibold">{m.escolaSigla || m.escolaNome}</td>
+                            <td className="py-2.5 px-3 text-slate-600 font-semibold">
+                              {emEdicao ? (
+                                <select
+                                  value={editMedEscolaId}
+                                  onChange={(e) => setEditMedEscolaId(e.target.value)}
+                                  className="px-2 py-1 rounded border border-slate-200 text-xs bg-white max-w-[180px]"
+                                >
+                                  {escolasOrdenadas.map((esc) => (
+                                    <option key={esc.id} value={esc.id}>
+                                      {esc.sigla || esc.nome}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                m.escolaSigla || m.escolaNome
+                              )}
+                            </td>
                             <td className="py-2.5 px-3">
                               <span className="font-bold text-[#087A5B]">{m.modalidadeNome}</span>
                               {emEdicao ? (
@@ -1603,7 +1633,29 @@ export function AbaEventosCompeticao({
                               )}
                             </td>
                             <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">
-                              {m.categoria} · {m.sexo === 'FEMININO' ? 'F' : 'M'}
+                              {emEdicao ? (
+                                <div className="flex flex-col gap-1">
+                                  <select
+                                    value={editMedCat}
+                                    onChange={(e) => setEditMedCat(e.target.value)}
+                                    className="px-1.5 py-0.5 rounded border border-slate-200 text-[11px] bg-white"
+                                  >
+                                    {CATEGORIAS_EVENTOS.map((c) => (
+                                      <option key={c} value={c}>{c}</option>
+                                    ))}
+                                  </select>
+                                  <select
+                                    value={editMedSexo}
+                                    onChange={(e) => setEditMedSexo(e.target.value)}
+                                    className="px-1.5 py-0.5 rounded border border-slate-200 text-[11px] bg-white"
+                                  >
+                                    <option value="MASCULINO">Masculino</option>
+                                    <option value="FEMININO">Feminino</option>
+                                  </select>
+                                </div>
+                              ) : (
+                                <>{m.categoria} · {m.sexo === 'FEMININO' ? 'F' : 'M'}</>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-right whitespace-nowrap">
                               {emEdicao ? (
@@ -1633,6 +1685,9 @@ export function AbaEventosCompeticao({
                                       setEditMedAtleta(m.atletaNome || '');
                                       setEditMedProva(m.prova || '');
                                       setEditMedTipo((m.tipo as any) || 'OURO');
+                                      setEditMedEscolaId(m.escolaId);
+                                      setEditMedCat(m.categoria || 'INFANTIL');
+                                      setEditMedSexo(m.sexo || 'MASCULINO');
                                     }}
                                     className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
                                   >
