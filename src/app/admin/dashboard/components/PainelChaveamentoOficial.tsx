@@ -723,8 +723,20 @@ export function PainelChaveamentoOficial({
   };
 
   const handleGerarCadernoPistaAtletismoChaveamento = async (opcoes?: OpcoesCadernoAtletismo) => {
+    await JegdStorage.sincronizarSeMudou().catch(() => false);
+    const munAtualId = municipioId || JegdStorage.getCurrentMunicipio()?.id;
+    const escStorage = JegdStorage.getEscolas(munAtualId);
+    const atlStorage = JegdStorage.getAtletas(undefined, munAtualId);
+    const inscStorage = JegdStorage.getInscricoes(undefined, munAtualId);
+    const modsStorage = JegdStorage.getModalidades(munAtualId);
+
+    const escRef = escStorage.length > 0 ? escStorage : escolas;
+    const atlRef = atlStorage.length > 0 ? atlStorage : atletas;
+    const inscRef = inscStorage.length > 0 ? inscStorage : inscricoes;
+    const modsRef = modsStorage.length > 0 ? modsStorage : (modalidades || []);
+
     const modAtletismo =
-      modalidades?.find((m) => normalizarCodigoModalidade(m.codigo) === 'atletismo') ||
+      modsRef.find((m) => normalizarCodigoModalidade(m.codigo) === 'atletismo') ||
       ({
         id: 'atletismo',
         codigo: 'atletismo',
@@ -738,11 +750,11 @@ export function PainelChaveamentoOficial({
         sexosPermitidos: ['MASCULINO', 'FEMININO'],
       } as ModalidadeConfig);
 
-    const escolaMap = new Map(escolas.map((e) => [e.id, e]));
-    const atletaMap = new Map(atletas.map((a) => [a.id, a]));
+    const escolaMap = new Map(escRef.map((e) => [e.id, e]));
+    const atletaMap = new Map(atlRef.map((a) => [a.id, a]));
     const catsMap = new Map<string, CategoriaSumulaData>();
 
-    inscricoes
+    inscRef
       .filter((i) => normalizarCodigoModalidade(i.modalidadeCodigo) === 'atletismo')
       .forEach((insc) => {
         const key = `${insc.categoria}__${insc.sexo}`;
@@ -759,17 +771,21 @@ export function PainelChaveamentoOficial({
         (insc.atletaIds || []).forEach((atlId) => {
           const atl = atletaMap.get(atlId);
           if (atl && !grupo.atletasComEscola.some((x) => x.atleta.id === atl.id)) {
+            const modAtl = (atl.modalidadesInscritas || []).find(
+              (m) => normalizarCodigoModalidade(m.modalidadeCodigo) === 'atletismo'
+            );
+            const provasInsc = insc.provasPorAtleta?.[atlId];
             grupo.atletasComEscola.push({
               atleta: atl,
               escola: esc,
-              provas: insc.provasPorAtleta?.[atlId],
+              provas: provasInsc && provasInsc.length > 0 ? provasInsc : modAtl?.provas,
             });
           }
         });
       });
 
     // Complementa com atletas inscritos em Atletismo caso alguma equipe local esteja desatualizada
-    atletas.forEach((atl) => {
+    atlRef.forEach((atl) => {
       const modAtl = (atl.modalidadesInscritas || []).find(
         (m) => normalizarCodigoModalidade(m.modalidadeCodigo) === 'atletismo'
       );
@@ -792,7 +808,12 @@ export function PainelChaveamentoOficial({
       }
     });
 
-    const chsAtl = chaveamentos.filter((c) => c.formato === 'BALIZAMENTO_ATLETISMO');
+    let chsAtl = chaveamentos.filter((c) => c.formato === 'BALIZAMENTO_ATLETISMO');
+    try {
+      const bundle = await EventosApi.carregar(munAtualId, { incluirAtletas: false, nocache: true });
+      chsAtl = (bundle.chaveamentos || []).filter((c) => c.formato === 'BALIZAMENTO_ATLETISMO');
+    } catch {}
+
     await SumulaChamadaService.gerarCadernoPistaAtletismo({
       modalidade: modAtletismo,
       categoriasData: Array.from(catsMap.values()),

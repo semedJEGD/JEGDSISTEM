@@ -130,19 +130,18 @@ export function AbaSumulas({
         if (sexo && insc.sexo !== sexo) return;
         insc.atletaIds?.forEach((id) => idsSet.add(id));
       });
-      if (idsSet.size === 0) {
-        atletas.forEach((atl) => {
-          if (escolaId && atl.escolaId !== escolaId) return;
-          if (categoria && JegdsRulesService.obterCategoriaAtleta(atl) !== categoria) return;
-          if (sexo && atl.sexo !== sexo) return;
-          const temMod = atl.modalidadesInscritas?.some(
-            (m) =>
-              m.modalidadeCodigo?.toLowerCase() === modCodigo.toLowerCase() ||
-              m.modalidadeNome?.toLowerCase().includes(modCodigo.toLowerCase())
-          );
-          if (temMod) idsSet.add(atl.id);
-        });
-      }
+      // Une também atletas inscritos na modalidade cujo registro de equipe local ainda não reflita a inclusão
+      atletas.forEach((atl) => {
+        if (escolaId && atl.escolaId !== escolaId) return;
+        if (categoria && JegdsRulesService.obterCategoriaAtleta(atl) !== categoria) return;
+        if (sexo && atl.sexo !== sexo) return;
+        const temMod = atl.modalidadesInscritas?.some(
+          (m) =>
+            m.modalidadeCodigo?.toLowerCase() === modCodigo.toLowerCase() ||
+            m.modalidadeNome?.toLowerCase().includes(modCodigo.toLowerCase())
+        );
+        if (temMod) idsSet.add(atl.id);
+      });
       return idsSet;
     };
   }, [atletas, inscricoes]);

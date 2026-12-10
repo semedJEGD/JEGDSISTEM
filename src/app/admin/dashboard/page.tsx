@@ -520,7 +520,29 @@ export default function AdminDashboardPage() {
     setNovoAvisoConteudo('');
   };
 
-  const extrairCategoriasData = (mod: ModalidadeConfig, escolaIdFiltro?: string) => {
+  const obterSnapshotAtualizado = async () => {
+    await JegdStorage.sincronizarSeMudou().catch(() => false);
+    const curMun = JegdStorage.getCurrentMunicipio();
+    const munId = curMun?.id;
+    const escSnap = JegdStorage.getEscolas(munId);
+    const atlSnap = JegdStorage.getAtletas(undefined, munId);
+    const inscSnap = JegdStorage.getInscricoes(undefined, munId);
+    const modSnap = JegdStorage.getModalidades(munId);
+    setEscolas(escSnap);
+    setAtletas(atlSnap);
+    setInscricoes(inscSnap);
+    setModalidades(modSnap);
+    return { curMun, escSnap, atlSnap, inscSnap, modSnap };
+  };
+
+  const extrairCategoriasData = (
+    mod: ModalidadeConfig,
+    escolaIdFiltro?: string,
+    snapshot?: { atletas?: Atleta[]; inscricoes?: InscricaoEquipe[]; escolas?: Escola[] }
+  ) => {
+    const atletasRef = snapshot?.atletas ?? atletas;
+    const inscricoesRef = snapshot?.inscricoes ?? inscricoes;
+    const escolasRef = snapshot?.escolas ?? escolas;
     const sexos = ['MASCULINO', 'FEMININO'];
     const categoriasData: {
       categoria: string;
@@ -542,7 +564,7 @@ export default function AdminDashboardPage() {
         const validacao = JegdsRulesService.validarMatriz(mod.codigo, cat as any, sexo as any);
         if (!validacao.valido) return;
 
-        const inscricoesCat = inscricoes
+        const inscricoesCat = inscricoesRef
           .filter(
             i => (i.modalidadeCodigo?.toLowerCase() === mod.codigo.toLowerCase() ||
               i.modalidadeNome?.toLowerCase().includes(mod.nome.toLowerCase())) &&
@@ -558,6 +580,8 @@ export default function AdminDashboardPage() {
             return eqA - eqB;
           });
 
+        const atletasJaIncluidosCat = new Set<string>();
+
         if (inscricoesCat.length > 0) {
           const qtdPorEscola = new Map<string, number>();
           inscricoesCat.forEach(i => {
@@ -566,7 +590,7 @@ export default function AdminDashboardPage() {
 
           const seqPorEscola = new Map<string, number>();
           inscricoesCat.forEach(insc => {
-            const escolaObj = escolas.find(e => e.id === insc.escolaId);
+            const escolaObj = escolasRef.find(e => e.id === insc.escolaId);
             if (!escolaObj) return;
 
             const totalEsc = qtdPorEscola.get(insc.escolaId) || 1;
@@ -586,15 +610,22 @@ export default function AdminDashboardPage() {
             }[] = [];
 
             insc.atletaIds.forEach(atlId => {
-              const atlObj = atletas.find(a => a.id === atlId);
+              const atlObj = atletasRef.find(a => a.id === atlId);
               if (atlObj && (!escolaIdFiltro || atlObj.escolaId === escolaIdFiltro) && !listaEquipe.some(x => x.atleta.id === atlObj.id)) {
+                const modAtl = atlObj.modalidadesInscritas?.find(
+                  m =>
+                    m.modalidadeCodigo?.toLowerCase() === mod.codigo.toLowerCase() ||
+                    m.modalidadeNome?.toLowerCase().includes(mod.nome.toLowerCase())
+                );
+                const provasInsc = insc.provasPorAtleta?.[atlId];
                 listaEquipe.push({
                   atleta: atlObj,
                   escola: escolaObj,
-                  provas: insc.provasPorAtleta?.[atlId],
+                  provas: provasInsc && provasInsc.length > 0 ? provasInsc : modAtl?.provas,
                   equipeId,
                   equipeLabel,
                 });
+                atletasJaIncluidosCat.add(atlObj.id);
               }
             });
 
@@ -610,38 +641,42 @@ export default function AdminDashboardPage() {
               });
             }
           });
-          return;
         }
 
-        // Caso a escola ainda não tenha formalizado inscrição de equipe, inclui atletas aptos cadastrados como prévia
-        const atletasComEscola: { atleta: Atleta; escola: Escola; provas?: string[] }[] = [];
-        atletas.forEach(atl => {
+        // Complementa com atletas aptos cadastrados na modalidade que ainda não estejam nas equipes sincronizadas
+        const atletasComplementares: { atleta: Atleta; escola: Escola; provas?: string[] }[] = [];
+        atletasRef.forEach(atl => {
           if (escolaIdFiltro && atl.escolaId !== escolaIdFiltro) return;
+          if (atletasJaIncluidosCat.has(atl.id)) return;
           const catAtl = JegdsRulesService.obterCategoriaAtleta(atl);
           if (catAtl === cat && atl.sexo === sexo) {
-            const temMod = atl.modalidadesInscritas?.some(m =>
+            const modAtl = atl.modalidadesInscritas?.find(m =>
               m.modalidadeCodigo?.toLowerCase() === mod.codigo.toLowerCase() ||
               m.modalidadeNome?.toLowerCase().includes(mod.nome.toLowerCase())
             );
-            if (temMod && !atletasComEscola.some(x => x.atleta.id === atl.id)) {
-              const escolaObj = escolas.find(e => e.id === atl.escolaId);
+            if (modAtl && !atletasComplementares.some(x => x.atleta.id === atl.id)) {
+              const escolaObj = escolasRef.find(e => e.id === atl.escolaId);
               if (escolaObj) {
-                atletasComEscola.push({
+                atletasComplementares.push({
                   atleta: atl,
-                  escola: escolaObj
+                  escola: escolaObj,
+                  provas: modAtl.provas,
                 });
+                atletasJaIncluidosCat.add(atl.id);
               }
             }
           }
         });
 
-        atletasComEscola.sort((a, b) => a.atleta.nomeCompleto.localeCompare(b.atleta.nomeCompleto));
+        atletasComplementares.sort((a, b) => a.atleta.nomeCompleto.localeCompare(b.atleta.nomeCompleto));
 
-        categoriasData.push({
-          categoria: cat,
-          sexo,
-          atletasComEscola
-        });
+        if (inscricoesCat.length === 0 || atletasComplementares.length > 0) {
+          categoriasData.push({
+            categoria: cat,
+            sexo,
+            atletasComEscola: atletasComplementares,
+          });
+        }
       });
     });
 
@@ -649,10 +684,16 @@ export default function AdminDashboardPage() {
   };
 
   const handleGerarListaChamada = async (mod: ModalidadeConfig, categoria: string, sexo: string, escolaId?: string) => {
-    const categoriasData = extrairCategoriasData(mod, escolaId);
+    const snap = await obterSnapshotAtualizado();
+    const modAtual = snap.modSnap.find(m => m.codigo === mod.codigo) || mod;
+    const categoriasData = extrairCategoriasData(modAtual, escolaId, {
+      atletas: snap.atlSnap,
+      inscricoes: snap.inscSnap,
+      escolas: snap.escSnap,
+    });
     const catsEncontradas = categoriasData.filter(c => c.categoria === categoria && c.sexo === sexo);
     const atletasComEscola = catsEncontradas.flatMap(c => c.atletasComEscola);
-    const escolaObj = escolaId ? escolas.find(e => e.id === escolaId) : undefined;
+    const escolaObj = escolaId ? snap.escSnap.find(e => e.id === escolaId) : undefined;
 
     if (atletasComEscola.length === 0 && !escolaObj) {
       alert(`Nenhum atleta inscrito ou cadastrado nesta categoria (${categoria} - ${sexo}) para gerar a súmula.`);
@@ -661,13 +702,13 @@ export default function AdminDashboardPage() {
 
     if (escolaObj) {
       if (catsEncontradas.length > 1) {
-        await JegdPdfGenerator.gerarCadernoModalidadeCompleto(mod, catsEncontradas, { escolaFiltro: escolaObj });
+        await JegdPdfGenerator.gerarCadernoModalidadeCompleto(modAtual, catsEncontradas, { escolaFiltro: escolaObj });
       } else {
         await JegdPdfGenerator.gerarSumulaEscolaIndividual(
-          mod.nome,
+          modAtual.nome,
           categoria,
           sexo,
-          new Date(mod.dataEvento).toLocaleDateString('pt-BR'),
+          new Date(modAtual.dataEvento).toLocaleDateString('pt-BR'),
           atletasComEscola,
           escolaObj,
           catsEncontradas[0]?.equipeLabel
@@ -675,10 +716,10 @@ export default function AdminDashboardPage() {
       }
     } else {
       await JegdPdfGenerator.gerarListaChamadaOficial(
-        mod.nome,
+        modAtual.nome,
         categoria,
         sexo,
-        new Date(mod.dataEvento).toLocaleDateString('pt-BR'),
+        new Date(modAtual.dataEvento).toLocaleDateString('pt-BR'),
         atletasComEscola
       );
     }
@@ -699,13 +740,19 @@ export default function AdminDashboardPage() {
     escolaId?: string,
     incluirEspacoFinais: boolean = true
   ) => {
-    const categoriasData = extrairCategoriasData(mod, escolaId);
-    const escolaObj = escolaId ? escolas.find(e => e.id === escolaId) : undefined;
+    const snap = await obterSnapshotAtualizado();
+    const modAtual = snap.modSnap.find(m => m.codigo === mod.codigo) || mod;
+    const categoriasData = extrairCategoriasData(modAtual, escolaId, {
+      atletas: snap.atlSnap,
+      inscricoes: snap.inscSnap,
+      escolas: snap.escSnap,
+    });
+    const escolaObj = escolaId ? snap.escSnap.find(e => e.id === escolaId) : undefined;
     if (escolaObj) {
-      await JegdPdfGenerator.gerarCadernoModalidadeCompleto(mod, categoriasData, { escolaFiltro: escolaObj });
+      await JegdPdfGenerator.gerarCadernoModalidadeCompleto(modAtual, categoriasData, { escolaFiltro: escolaObj });
     } else {
       const partidasFinais = incluirEspacoFinais ? await carregarPartidasFinaisSeguras() : [];
-      await JegdPdfGenerator.gerarCadernoModalidadeCompleto(mod, categoriasData, {
+      await JegdPdfGenerator.gerarCadernoModalidadeCompleto(modAtual, categoriasData, {
         incluirEspacoFinais,
         partidasFinais,
       });
@@ -713,9 +760,14 @@ export default function AdminDashboardPage() {
   };
 
   const handleGerarCadernoGeralArbitragem = async (incluirEspacoFinais: boolean = true) => {
-    const modalidadesCompletas = modalidades.map(mod => ({
+    const snap = await obterSnapshotAtualizado();
+    const modalidadesCompletas = snap.modSnap.map(mod => ({
       modalidade: mod,
-      categoriasData: extrairCategoriasData(mod)
+      categoriasData: extrairCategoriasData(mod, undefined, {
+        atletas: snap.atlSnap,
+        inscricoes: snap.inscSnap,
+        escolas: snap.escSnap,
+      }),
     }));
     const partidasFinais = incluirEspacoFinais ? await carregarPartidasFinaisSeguras() : [];
     await JegdPdfGenerator.gerarCadernoGeralArbitragem(modalidadesCompletas, {
@@ -725,15 +777,26 @@ export default function AdminDashboardPage() {
   };
 
   const handleGerarCadernoFinaisModalidade = async (mod: ModalidadeConfig) => {
-    const categoriasData = extrairCategoriasData(mod);
+    const snap = await obterSnapshotAtualizado();
+    const modAtual = snap.modSnap.find(m => m.codigo === mod.codigo) || mod;
+    const categoriasData = extrairCategoriasData(modAtual, undefined, {
+      atletas: snap.atlSnap,
+      inscricoes: snap.inscSnap,
+      escolas: snap.escSnap,
+    });
     const partidasFinais = await carregarPartidasFinaisSeguras();
-    await JegdPdfGenerator.gerarCadernoFinaisModalidade(mod, categoriasData, partidasFinais);
+    await JegdPdfGenerator.gerarCadernoFinaisModalidade(modAtual, categoriasData, partidasFinais);
   };
 
   const handleGerarCadernoGeralFinais = async () => {
-    const modalidadesCompletas = modalidades.map(mod => ({
+    const snap = await obterSnapshotAtualizado();
+    const modalidadesCompletas = snap.modSnap.map(mod => ({
       modalidade: mod,
-      categoriasData: extrairCategoriasData(mod)
+      categoriasData: extrairCategoriasData(mod, undefined, {
+        atletas: snap.atlSnap,
+        inscricoes: snap.inscSnap,
+        escolas: snap.escSnap,
+      }),
     }));
     const partidasFinais = await carregarPartidasFinaisSeguras();
     await JegdPdfGenerator.gerarCadernoGeralFinais(modalidadesCompletas, partidasFinais);
@@ -743,17 +806,23 @@ export default function AdminDashboardPage() {
     mod?: ModalidadeConfig,
     opcoes?: OpcoesCadernoAtletismo
   ) => {
+    const snap = await obterSnapshotAtualizado();
+    const modsRef = snap.modSnap.length > 0 ? snap.modSnap : modalidades;
     const modAtletismo =
       mod ||
-      modalidades.find((m) => m.codigo.toLowerCase().includes('atletismo') || m.nome.toLowerCase().includes('atletismo'));
+      modsRef.find((m) => m.codigo.toLowerCase().includes('atletismo') || m.nome.toLowerCase().includes('atletismo'));
     if (!modAtletismo) {
       alert('Modalidade Atletismo não encontrada.');
       return;
     }
-    const categoriasData = extrairCategoriasData(modAtletismo);
+    const categoriasData = extrairCategoriasData(modAtletismo, undefined, {
+      atletas: snap.atlSnap,
+      inscricoes: snap.inscSnap,
+      escolas: snap.escSnap,
+    });
     let chaveamentosAtletismo: any[] = [];
     try {
-      const mun = JegdStorage.getCurrentMunicipio();
+      const mun = snap.curMun || JegdStorage.getCurrentMunicipio();
       const bundle = await EventosApi.carregar(mun?.id, { incluirAtletas: false, nocache: true });
       chaveamentosAtletismo = (bundle.chaveamentos || []).filter(
         (c) => c.formato === 'BALIZAMENTO_ATLETISMO'
@@ -771,17 +840,23 @@ export default function AdminDashboardPage() {
   };
 
   const handleGerarCadernoEscola = async (escola: Escola) => {
-    const modalidadesCompletas = modalidades.map(mod => ({
+    const snap = await obterSnapshotAtualizado();
+    const escolaAtual = snap.escSnap.find(e => e.id === escola.id) || escola;
+    const modalidadesCompletas = snap.modSnap.map(mod => ({
       modalidade: mod,
-      categoriasData: extrairCategoriasData(mod, escola.id)
+      categoriasData: extrairCategoriasData(mod, escolaAtual.id, {
+        atletas: snap.atlSnap,
+        inscricoes: snap.inscSnap,
+        escolas: snap.escSnap,
+      }),
     })).filter(item => item.categoriasData.some(c => c.atletasComEscola.length > 0));
 
     if (modalidadesCompletas.length === 0) {
-      alert(`A escola ${escola.sigla || escola.nome} não possui atletas inscritos em modalidades no momento.`);
+      alert(`A escola ${escolaAtual.sigla || escolaAtual.nome} não possui atletas inscritos em modalidades no momento.`);
       return;
     }
 
-    await JegdPdfGenerator.gerarCadernoSumulasEscola(escola, modalidadesCompletas);
+    await JegdPdfGenerator.gerarCadernoSumulasEscola(escolaAtual, modalidadesCompletas);
   };
 
   const handleGerarModeloManual = async (mod?: ModalidadeConfig, categoria?: string, sexo?: string) => {

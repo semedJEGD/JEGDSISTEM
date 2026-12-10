@@ -323,10 +323,18 @@ export class JegdStorage {
   }
 
   /**
+   * Verifica rapidamente na nuvem se houve alterações usando `since` (payload mínimo quando inalterado).
+   * Ignora o cooldown de 2 minutos, preservando a proteção contra sobrescrita durante gravações locais.
+   */
+  public static async sincronizarSeMudou(): Promise<boolean> {
+    return this.sincronizarComNuvem(false, true);
+  }
+
+  /**
    * Sincronização ativa e periódica com o banco de dados online (PostgreSQL / Neon)
    * Dispara evento para atualização instantânea em tempo real nos dashboards de professores e coordenadores.
    */
-  public static async sincronizarComNuvem(force = false): Promise<boolean> {
+  public static async sincronizarComNuvem(force = false, ignoreCooldown = false): Promise<boolean> {
     if (!this.isClient()) return false;
     // Nunca sobrescreve o cache local enquanto há uma gravação em andamento no servidor
     if (this.pendingWrites > 0) return false;
@@ -342,7 +350,7 @@ export class JegdStorage {
     if (!force && this.lastWriteFinishedAt > 0 && now - this.lastWriteFinishedAt < this.POST_WRITE_GRACE_MS) {
       return false;
     }
-    if (!force && this.lastSyncTimestamp > 0 && now - this.lastSyncTimestamp < this.SYNC_COOLDOWN_MS) {
+    if (!force && !ignoreCooldown && this.lastSyncTimestamp > 0 && now - this.lastSyncTimestamp < this.SYNC_COOLDOWN_MS) {
       return false;
     }
     this.lastSyncTimestamp = now;
