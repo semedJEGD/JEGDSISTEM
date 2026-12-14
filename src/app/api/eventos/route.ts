@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sincronizarNoticiasEAvisosDaMedalha } from '@/lib/medalha-sync';
+import { sanitizarProvasAtletismo } from '@/lib/chaveamento-sync';
+import type { ProvaAtletismoBalizamento } from '@/lib/chaveamento-service';
 
 export const dynamic = 'force-dynamic';
 export const preferredRegion = ['gru1'];
@@ -159,6 +161,72 @@ export async function GET(request: Request) {
       }))
       .sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-BR'));
 
+    let chaveamentosSanitizados = chaveamentos;
+    const temBalizamentoAtletismo = chaveamentos.some(
+      (c) => c.formato === 'BALIZAMENTO_ATLETISMO' && Boolean(c.estruturaJson)
+    );
+    if (temBalizamentoAtletismo) {
+      const [atletasAtivos, inscricoesAtletismo] = await Promise.all([
+        prisma.atleta.findMany({
+          where,
+          select: {
+            id: true,
+            nomeCompleto: true,
+            categoria: true,
+            sexo: true,
+            escolaId: true,
+            escola: { select: { nome: true, sigla: true } },
+          },
+        }),
+        prisma.inscricao.findMany({
+          where: {
+            ...where,
+            modalidade: { codigo: 'atletismo' },
+          },
+          select: { atletaId: true },
+        }),
+      ]);
+      const atletaAtivoMap = new Map(atletasAtivos.map((a) => [a.id, a]));
+      const atletismoInscritosSet = new Set(inscricoesAtletismo.map((i) => i.atletaId));
+
+      chaveamentosSanitizados = chaveamentos.map((ch) => {
+        if (ch.formato !== 'BALIZAMENTO_ATLETISMO' || !ch.estruturaJson) return ch;
+        try {
+          const est = JSON.parse(ch.estruturaJson);
+          if (!Array.isArray(est?.provas)) return ch;
+          const provasEditadasMap = new Map(
+            (est.provas as ProvaAtletismoBalizamento[]).map((p) => [p.prova, Boolean(p.editadaManualmente)])
+          );
+          const res = sanitizarProvasAtletismo(
+            est.provas as ProvaAtletismoBalizamento[],
+            (atletaId, provaNome) => {
+              const atl = atletaAtivoMap.get(atletaId);
+              if (!atl) return false;
+              if (atl.categoria !== ch.categoria || atl.sexo !== ch.sexo) return false;
+              return Boolean(provasEditadasMap.get(provaNome)) || atletismoInscritosSet.has(atletaId);
+            },
+            (atletaId) => {
+              const atl = atletaAtivoMap.get(atletaId);
+              if (!atl) return undefined;
+              return {
+                atletaNome: atl.nomeCompleto,
+                escolaId: atl.escolaId,
+                escolaNome: atl.escola?.nome || '',
+                escolaSigla: atl.escola?.sigla || atl.escola?.nome || '',
+              };
+            }
+          );
+          if (!res.changed) return ch;
+          return {
+            ...ch,
+            estruturaJson: JSON.stringify({ ...est, provas: res.provas }),
+          };
+        } catch {
+          return ch;
+        }
+      });
+    }
+
     const headers: HeadersInit = noCache
       ? { 'Cache-Control': 'no-store' }
       : {
@@ -176,7 +244,7 @@ export async function GET(request: Request) {
           artilharia,
           medalhas,
           avisos,
-          chaveamentos,
+          chaveamentos: chaveamentosSanitizados,
           atletasParticipantes,
           updatedAt: new Date().toISOString(),
         },

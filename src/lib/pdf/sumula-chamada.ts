@@ -9,6 +9,7 @@ import {
   SerieAtletismo,
   gerarBalizamentoAtletismo,
 } from '@/lib/chaveamento-service';
+import { sanitizarProvaAtletismo } from '@/lib/chaveamento-sync';
 import { criarDocumentoA4, CORES_JEGD, abrirPdfNovaGuia } from './pdf-types';
 
 export interface CategoriaSumulaData {
@@ -3161,6 +3162,37 @@ export class SumulaChamadaService {
       };
 
       const chCongelado = chExistente?.status === 'CONGELADO';
+      const sanitizarSalva = (prSalva: ProvaAtletismoBalizamento): ProvaAtletismoBalizamento | null => {
+        const res = sanitizarProvaAtletismo(
+          prSalva,
+          (atletaId, provaNome) => {
+            const part = participantesMap.get(atletaId);
+            if (!part) return false;
+            if (chCongelado || prSalva.editadaManualmente) return true;
+            const provasPart = (part.provas || []).map(normProva).filter(Boolean);
+            const provaNorm = normProva(provaNome);
+            if (provasPart.length === 0) {
+              return provaNorm.includes('prova geral');
+            }
+            return provasPart.includes(provaNorm);
+          },
+          (atletaId) => {
+            const part = participantesMap.get(atletaId);
+            if (!part) return undefined;
+            return {
+              atletaNome: part.nome,
+              escolaId: part.escolaId,
+              escolaNome: part.escolaNome,
+              escolaSigla: part.escolaSigla,
+            };
+          }
+        );
+        return res.prova;
+      };
+
+      const deveUsarSalva = (prSalva: ProvaAtletismoBalizamento): boolean =>
+        Boolean(chCongelado || prSalva.editadaManualmente || provaTemAndamento(prSalva));
+
       let provasBloco: ProvaAtletismoBalizamento[] = [];
 
       if (provasLive.length > 0) {
@@ -3168,20 +3200,23 @@ export class SumulaChamadaService {
         provasBloco = provasLive.map((prLive) => {
           const pNorm = normProva(prLive.prova);
           const prSalva = provasSalvas.find((s) => normProva(s.prova) === pNorm);
-          if (prSalva && (chCongelado || provaTemAndamento(prSalva))) {
+          if (prSalva && deveUsarSalva(prSalva)) {
             usadasSalvas.add(pNorm);
-            return prSalva;
+            return sanitizarSalva(prSalva) || prLive;
           }
           return prLive;
         });
         for (const prSalva of provasSalvas) {
           const pNorm = normProva(prSalva.prova);
-          if (!usadasSalvas.has(pNorm) && (chCongelado || provaTemAndamento(prSalva))) {
-            provasBloco.push(prSalva);
+          if (!usadasSalvas.has(pNorm) && deveUsarSalva(prSalva)) {
+            const limpa = sanitizarSalva(prSalva);
+            if (limpa) provasBloco.push(limpa);
           }
         }
       } else {
-        provasBloco = provasSalvas;
+        provasBloco = provasSalvas
+          .map(sanitizarSalva)
+          .filter((pr): pr is ProvaAtletismoBalizamento => pr !== null);
       }
 
       if (provasBloco.length > 0 && provasFiltroSet) {

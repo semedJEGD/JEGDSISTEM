@@ -14,6 +14,7 @@ interface FormLoginCpfProps {
   onAlternarModoCadastro: () => void;
   placeholderEmail?: string;
   carregando?: boolean;
+  ocultarLinkCadastro?: boolean;
 }
 
 export function FormLoginCpf({
@@ -26,7 +27,8 @@ export function FormLoginCpf({
   onSubmit,
   onAlternarModoCadastro,
   placeholderEmail,
-  carregando = false
+  carregando = false,
+  ocultarLinkCadastro = false,
 }: FormLoginCpfProps) {
   return (
     <form onSubmit={onSubmit} className="space-y-3 sm:space-y-3.5">
@@ -85,15 +87,17 @@ export function FormLoginCpf({
         {!carregando && <ArrowRight className="w-4 h-4" />}
       </button>
 
-      <div className="text-center pt-2">
-        <button
-          type="button"
-          onClick={onAlternarModoCadastro}
-          className="text-xs text-[#00A878] font-bold hover:underline"
-        >
-          Ainda não tem cadastro? Clique aqui para o primeiro acesso
-        </button>
-      </div>
+      {!ocultarLinkCadastro && (
+        <div className="text-center pt-2">
+          <button
+            type="button"
+            onClick={onAlternarModoCadastro}
+            className="text-xs text-[#00A878] font-bold hover:underline"
+          >
+            Ainda não tem cadastro? Clique aqui para o primeiro acesso
+          </button>
+        </div>
+      )}
     </form>
   );
 }

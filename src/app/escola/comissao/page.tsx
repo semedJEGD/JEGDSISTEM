@@ -13,14 +13,17 @@ import {
   Phone,
   Mail,
   Award,
-  X
+  X,
+  Lock
 } from 'lucide-react';
 import { JegdStorage } from '@/lib/storage';
+import { INSCRICOES_ESCOLAS_BLOQUEADAS, MENSAGEM_BLOQUEIO_INSCRICOES } from '@/lib/inscricoes-lock';
 import { Escola, MembroComissao } from '@/types/jegd';
 
 export default function EscolaComissaoPage() {
   const router = useRouter();
   const [escola, setEscola] = useState<Escola | null>(null);
+  const [isCoordenador, setIsCoordenador] = useState(false);
   const [comissao, setComissao] = useState<MembroComissao[]>([]);
   const [modalAberto, setModalAberto] = useState(false);
   const [membroEditando, setMembroEditando] = useState<MembroComissao | null>(null);
@@ -35,6 +38,7 @@ export default function EscolaComissaoPage() {
 
   useEffect(() => {
     JegdStorage.init();
+    setIsCoordenador(JegdStorage.isAdminAuth());
     const atual = JegdStorage.getCurrentEscola();
     if (!atual) {
       router.push('/escola/login');
@@ -44,7 +48,13 @@ export default function EscolaComissaoPage() {
     setComissao(JegdStorage.getComissao(atual.id));
   }, []);
 
+  const inscricoesBloqueadas = INSCRICOES_ESCOLAS_BLOQUEADAS && !isCoordenador;
+
   const handleAbrirModalNovo = () => {
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     setMembroEditando(null);
     setNomeCompleto('');
     setFuncao('TECNICO');
@@ -56,6 +66,10 @@ export default function EscolaComissaoPage() {
   };
 
   const handleAbrirModalEditar = (membro: MembroComissao) => {
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     setMembroEditando(membro);
     setNomeCompleto(membro.nomeCompleto);
     setFuncao(membro.funcao);
@@ -69,6 +83,10 @@ export default function EscolaComissaoPage() {
   const handleSalvarMembro = (e: React.FormEvent) => {
     e.preventDefault();
     if (!escola) return;
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
 
     if (!nomeCompleto || !cpf) {
       alert('Por favor, preencha o nome e CPF do membro da comissão.');
@@ -92,6 +110,10 @@ export default function EscolaComissaoPage() {
   };
 
   const handleExcluirMembro = (id: string, nome: string) => {
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     if (confirm(`Tem certeza que deseja excluir o cadastro do profissional "${nome}"?`)) {
       JegdStorage.deleteComissao(id);
       if (escola) {
@@ -104,6 +126,20 @@ export default function EscolaComissaoPage() {
 
   return (
     <div className="max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+
+      {inscricoesBloqueadas && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl p-3.5 sm:p-4 flex items-start gap-3 shadow-2xs">
+          <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+          <div className="text-xs leading-relaxed">
+            <p className="font-bold text-amber-900 uppercase tracking-wide">
+              Alterações Bloqueadas pela Coordenação SEMED
+            </p>
+            <p className="text-amber-800 mt-0.5">
+              Novos cadastros e edições pelo acesso da escola/professor estão encerrados.
+            </p>
+          </div>
+        </div>
+      )}
       
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -122,13 +158,15 @@ export default function EscolaComissaoPage() {
           </div>
         </div>
 
-        <button
-          onClick={handleAbrirModalNovo}
-          className="px-5 py-2.5 rounded-xl bg-[#00A878] hover:bg-[#087A5B] text-white font-bold text-xs shadow-xs hover:shadow-md flex items-center gap-2 transition-all active:scale-98"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>Cadastrar Membro da Comissão</span>
-        </button>
+        {!inscricoesBloqueadas && (
+          <button
+            onClick={handleAbrirModalNovo}
+            className="px-5 py-2.5 rounded-xl bg-[#00A878] hover:bg-[#087A5B] text-white font-bold text-xs shadow-xs hover:shadow-md flex items-center gap-2 transition-all active:scale-98"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Cadastrar Membro da Comissão</span>
+          </button>
+        )}
       </div>
 
       {/* Grid de Membros */}
@@ -139,13 +177,15 @@ export default function EscolaComissaoPage() {
           <p className="text-xs text-[#68756E] max-w-sm mx-auto mt-1 mb-6">
             Cadastre os professores de Educação Física e técnicos que irão acompanhar os alunos nos jogos.
           </p>
-          <button
-            onClick={handleAbrirModalNovo}
-            className="px-5 py-2.5 rounded-xl bg-[#00A878] hover:bg-[#087A5B] text-white font-bold text-xs inline-flex items-center gap-2 shadow-xs"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>Cadastrar Primeiro Professor</span>
-          </button>
+          {!inscricoesBloqueadas && (
+            <button
+              onClick={handleAbrirModalNovo}
+              className="px-5 py-2.5 rounded-xl bg-[#00A878] hover:bg-[#087A5B] text-white font-bold text-xs inline-flex items-center gap-2 shadow-xs"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Cadastrar Primeiro Professor</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -184,22 +224,24 @@ export default function EscolaComissaoPage() {
               </div>
 
               {/* Ações */}
-              <div className="mt-4 pt-3 border-t border-[#E2EAE5] flex items-center justify-end gap-2">
-                <button
-                  onClick={() => handleAbrirModalEditar(membro)}
-                  className="p-2 rounded-lg bg-[#F7F9F8] hover:bg-[#E8F7F1] text-[#68756E] hover:text-[#087A5B] transition-colors border border-[#E2EAE5]"
-                  title="Editar Membro"
-                >
-                  <Edit2 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => handleExcluirMembro(membro.id, membro.nomeCompleto)}
-                  className="p-2 rounded-lg bg-[#F7F9F8] hover:bg-rose-50 text-[#68756E] hover:text-rose-600 transition-colors border border-[#E2EAE5]"
-                  title="Excluir Membro"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              {!inscricoesBloqueadas && (
+                <div className="mt-4 pt-3 border-t border-[#E2EAE5] flex items-center justify-end gap-2">
+                  <button
+                    onClick={() => handleAbrirModalEditar(membro)}
+                    className="p-2 rounded-lg bg-[#F7F9F8] hover:bg-[#E8F7F1] text-[#68756E] hover:text-[#087A5B] transition-colors border border-[#E2EAE5]"
+                    title="Editar Membro"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => handleExcluirMembro(membro.id, membro.nomeCompleto)}
+                    className="p-2 rounded-lg bg-[#F7F9F8] hover:bg-rose-50 text-[#68756E] hover:text-rose-600 transition-colors border border-[#E2EAE5]"
+                    title="Excluir Membro"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
           ))}
         </div>

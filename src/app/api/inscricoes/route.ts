@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { MODALIDADES_JEGDS, JegdsRulesService, ModalidadeCodigoJEGDS } from '@/services/jegds-rules';
+import { removerAtletasDeChaveamentos } from '@/lib/chaveamento-sync';
+import {
+  INSCRICOES_ESCOLAS_BLOQUEADAS,
+  MENSAGEM_BLOQUEIO_INSCRICOES,
+  isOperadorAdminRequest,
+} from '@/lib/inscricoes-lock';
 
 export const preferredRegion = ['gru1'];
 
@@ -39,6 +45,12 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    if (INSCRICOES_ESCOLAS_BLOQUEADAS && !isOperadorAdminRequest(request)) {
+      return NextResponse.json(
+        { success: false, error: MENSAGEM_BLOQUEIO_INSCRICOES, code: 'INSCRICOES_BLOQUEADAS' },
+        { status: 403 }
+      );
+    }
     const body = await request.json();
     const { id, escolaId, modalidadeCodigo, modalidadeNome, categoria, sexo, atletaIds, provasPorAtleta, status, motivoRejeicao, parecerComite, dataInscricao } = body;
 
@@ -274,12 +286,32 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    if (INSCRICOES_ESCOLAS_BLOQUEADAS && !isOperadorAdminRequest(request)) {
+      return NextResponse.json(
+        { success: false, error: MENSAGEM_BLOQUEIO_INSCRICOES, code: 'INSCRICOES_BLOQUEADAS' },
+        { status: 403 }
+      );
+    }
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
 
     if (!id) {
       return NextResponse.json({ success: false, error: 'ID da inscrição não informado' }, { status: 400 });
     }
+
+    const inscsAlvo = await prisma.inscricao.findMany({
+      where: {
+        OR: [
+          { id: id },
+          { equipe: id }
+        ]
+      },
+      select: {
+        atletaId: true,
+        municipioId: true,
+        modalidade: { select: { codigo: true } }
+      }
+    });
 
     await prisma.inscricao.deleteMany({
       where: {
@@ -289,6 +321,24 @@ export async function DELETE(request: Request) {
         ]
       }
     });
+
+    const atletasIndividuaisRemovidos = Array.from(
+      new Set(
+        inscsAlvo
+          .filter((i) => {
+            const cod = (i.modalidade?.codigo || '').toLowerCase().replace(/-/g, '_');
+            return cod === 'atletismo' || cod === 'xadrez' || cod === 'tenis_mesa';
+          })
+          .map((i) => i.atletaId)
+      )
+    );
+    if (atletasIndividuaisRemovidos.length > 0) {
+      await removerAtletasDeChaveamentos(
+        prisma,
+        atletasIndividuaisRemovidos,
+        inscsAlvo[0]?.municipioId
+      );
+    }
 
     return NextResponse.json({ success: true, message: 'Inscrição removida com sucesso' });
   } catch (error: any) {

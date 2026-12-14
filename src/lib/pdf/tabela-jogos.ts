@@ -12,6 +12,7 @@ import {
   ordenarFasesPorArvoreMataMata,
 } from '@/lib/chaveamento-service';
 import { FASES_LABEL, formatarDataBR } from '@/lib/eventos-service';
+import { InfoAtletaRaia, sanitizarProvasAtletismo } from '@/lib/chaveamento-sync';
 import { criarDocumentoA4, abrirPdfNovaGuia } from './pdf-types';
 
 const FORMATO_LABEL: Record<string, string> = {
@@ -26,7 +27,11 @@ const FORMATO_LABEL: Record<string, string> = {
 
 export function gerarPdfChaveamentoOficial(
   chaveamento: ChaveamentoEventoItem,
-  partidas: PartidaEventoItem[]
+  partidas: PartidaEventoItem[],
+  opcoes?: {
+    validAtletaIds?: Set<string>;
+    atletaInfoMap?: Map<string, InfoAtletaRaia>;
+  }
 ): void {
   const doc = criarDocumentoA4();
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -91,7 +96,14 @@ export function gerarPdfChaveamentoOficial(
 
   // ---- MODO 1: ATLETISMO (BALIZAMENTO OLÍMPICO POR PROVA / FASE / BATERIA / RAIA) ----
   if (chaveamento.formato === 'BALIZAMENTO_ATLETISMO' && Array.isArray(estrutura?.provas)) {
-    const provas: ProvaAtletismoBalizamento[] = estrutura.provas;
+    const provasOrig: ProvaAtletismoBalizamento[] = estrutura.provas;
+    const provas: ProvaAtletismoBalizamento[] = opcoes?.validAtletaIds
+      ? sanitizarProvasAtletismo(
+          provasOrig,
+          (atletaId) => opcoes.validAtletaIds!.has(atletaId),
+          (atletaId) => opcoes.atletaInfoMap?.get(atletaId)
+        ).provas
+      : provasOrig;
     for (const pr of provas) {
       ensureSpace(22);
       doc.setFillColor(236, 253, 245);

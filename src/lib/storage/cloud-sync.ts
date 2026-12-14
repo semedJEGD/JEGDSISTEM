@@ -7,6 +7,20 @@
 export class JegdCloudSync {
   private static isSyncing = false;
 
+  private static getOperadorHeaders(): Record<string, string> {
+    if (typeof window === 'undefined') return {};
+    try {
+      const isComite = localStorage.getItem('jegds_comite_auth') === 'true';
+      const isSuper = localStorage.getItem('jegds_superadmin_auth') === 'true';
+      if (isComite || isSuper) {
+        return { 'x-jegd-operador': 'ADMIN' };
+      }
+    } catch {
+      // ignora erro de acesso ao localStorage
+    }
+    return {};
+  }
+
   /**
    * Sincroniza um novo registro de controle logístico com o PostgreSQL
    */
@@ -33,7 +47,10 @@ export class JegdCloudSync {
       if (typeof window === 'undefined') return { ok: false, error: 'Ambiente sem navegador' };
       const res = await fetch('/api/atletas', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...this.getOperadorHeaders(),
+        },
         body: JSON.stringify(atleta)
       });
       const json = await res.json().catch(() => null);
@@ -57,7 +74,8 @@ export class JegdCloudSync {
       if (matricula) params.set('matricula', matricula);
       if (documento) params.set('documento', documento);
       const res = await fetch(`/api/atletas?${params.toString()}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: this.getOperadorHeaders(),
       });
       return res.ok;
     } catch {
@@ -73,7 +91,10 @@ export class JegdCloudSync {
       if (typeof window === 'undefined') return { ok: false, error: 'Ambiente sem navegador' };
       const res = await fetch('/api/inscricoes', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...this.getOperadorHeaders(),
+        },
         body: JSON.stringify(inscricao)
       });
       const json = await res.json().catch(() => null);
@@ -93,7 +114,8 @@ export class JegdCloudSync {
     try {
       if (typeof window === 'undefined') return false;
       const res = await fetch(`/api/inscricoes?id=${encodeURIComponent(id)}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: this.getOperadorHeaders(),
       });
       return res.ok;
     } catch {

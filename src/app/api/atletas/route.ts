@@ -1,6 +1,15 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { JegdsRulesService } from '@/services/jegds-rules';
+import {
+  removerAtletasDeChaveamentos,
+  sincronizarAtletaEmChaveamentosAtletismo,
+} from '@/lib/chaveamento-sync';
+import {
+  INSCRICOES_ESCOLAS_BLOQUEADAS,
+  MENSAGEM_BLOQUEIO_INSCRICOES,
+  isOperadorAdminRequest,
+} from '@/lib/inscricoes-lock';
 
 export const preferredRegion = ['gru1'];
 
@@ -69,6 +78,12 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    if (INSCRICOES_ESCOLAS_BLOQUEADAS && !isOperadorAdminRequest(request)) {
+      return NextResponse.json(
+        { success: false, error: MENSAGEM_BLOQUEIO_INSCRICOES, code: 'INSCRICOES_BLOQUEADAS' },
+        { status: 403 }
+      );
+    }
     const body = await request.json();
 
     const nomeCompleto = typeof body.nomeCompleto === 'string' ? body.nomeCompleto.trim().toUpperCase() : '';
@@ -338,6 +353,22 @@ export async function POST(request: Request) {
           modalidadeId: { notIn: modalidadeIdsMantidas }
         }
       });
+
+      const modAtl = body.modalidadesInscritas.find(
+        (m: any) => (m?.modalidadeCodigo || '').toLowerCase().replace(/-/g, '_') === 'atletismo'
+      );
+      const provasAtletismo = modAtl
+        ? Array.isArray(modAtl.provas)
+          ? modAtl.provas.filter(Boolean)
+          : []
+        : null;
+      await sincronizarAtletaEmChaveamentosAtletismo(prisma, {
+        atletaId: atleta.id,
+        municipioId: atleta.municipioId,
+        categoriaAtual: atleta.categoria,
+        sexoAtual: atleta.sexo,
+        provasAtletismo,
+      });
     } else {
       // Mesmo sem alterar modalidades, garante que categoria/naipe das inscrições existentes acompanhem a nova data
       await prisma.inscricao.updateMany({
@@ -348,6 +379,23 @@ export async function POST(request: Request) {
           escolaId: atleta.escolaId,
           municipioId: atleta.municipioId,
         },
+      });
+
+      const inscAtl = await prisma.inscricao.findFirst({
+        where: {
+          atletaId: atleta.id,
+          modalidade: { codigo: 'atletismo' },
+        },
+        select: { prova: true },
+      });
+      await sincronizarAtletaEmChaveamentosAtletismo(prisma, {
+        atletaId: atleta.id,
+        municipioId: atleta.municipioId,
+        categoriaAtual: atleta.categoria,
+        sexoAtual: atleta.sexo,
+        provasAtletismo: inscAtl
+          ? (inscAtl.prova || '').split(',').map((p) => p.trim()).filter(Boolean)
+          : null,
       });
     }
 
@@ -370,6 +418,12 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    if (INSCRICOES_ESCOLAS_BLOQUEADAS && !isOperadorAdminRequest(request)) {
+      return NextResponse.json(
+        { success: false, error: MENSAGEM_BLOQUEIO_INSCRICOES, code: 'INSCRICOES_BLOQUEADAS' },
+        { status: 403 }
+      );
+    }
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const matricula = searchParams.get('matricula');
@@ -417,6 +471,8 @@ export async function DELETE(request: Request) {
       await prisma.atleta.deleteMany({
         where: { id: { in: targetIds } }
       });
+
+      await removerAtletasDeChaveamentos(prisma, targetIds);
     }
 
     return NextResponse.json({ success: true, message: 'Atleta removido com sucesso', deletedIds: targetIds });

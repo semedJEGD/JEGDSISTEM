@@ -54,6 +54,7 @@ import {
   SubModeloMataMata,
 } from '@/lib/chaveamento-service';
 import { gerarPdfChaveamentoOficial, gerarPdfChaveamentoVisual } from '@/lib/pdf/tabela-jogos';
+import { InfoAtletaRaia, sanitizarProvasAtletismo } from '@/lib/chaveamento-sync';
 import { SumulaChamadaService, CategoriaSumulaData } from '@/lib/pdf/sumula-chamada';
 import { JegdStorage } from '@/lib/storage';
 import { ChaveamentoInterativo } from './ChaveamentoInterativo';
@@ -619,7 +620,11 @@ export function PainelChaveamentoOficial({
     try {
       setSalvando(true);
       const est: { provas: ProvaAtletismoBalizamento[] } = JSON.parse(ch.estruturaJson || '{"provas":[]}');
-      const novasProvas = est.provas.map((pr) => (pr.prova === provaNome ? transformarProva(pr) : pr));
+      const novasProvas = est.provas.map((pr) =>
+        pr.prova === provaNome
+          ? { ...transformarProva(pr), editadaManualmente: true }
+          : pr
+      );
 
       await EventosApi.atualizar('chaveamento', ch.id, {
         estruturaJson: JSON.stringify({ ...est, provas: novasProvas }),
@@ -1381,6 +1386,37 @@ export function PainelChaveamentoOficial({
             } catch {
               estrutura = null;
             }
+
+            let opcoesPdfAtletismo:
+              | { validAtletaIds?: Set<string>; atletaInfoMap?: Map<string, InfoAtletaRaia> }
+              | undefined;
+            if (ch.formato === 'BALIZAMENTO_ATLETISMO' && Array.isArray(estrutura?.provas) && atletas.length > 0) {
+              const escolaMapLocal = new Map(escolas.map((e) => [e.id, e]));
+              const validAtletaIds = new Set<string>();
+              const atletaInfoMap = new Map<string, InfoAtletaRaia>();
+              for (const atl of atletas) {
+                if (atl.sexo !== ch.sexo) continue;
+                const catAtl = JegdsRulesService.obterCategoriaAtleta(atl);
+                if (catAtl !== ch.categoria) continue;
+                validAtletaIds.add(atl.id);
+                const esc = escolaMapLocal.get(atl.escolaId);
+                atletaInfoMap.set(atl.id, {
+                  atletaNome: atl.nomeCompleto,
+                  escolaId: atl.escolaId,
+                  escolaNome: esc?.nome || atl.escolaId,
+                  escolaSigla: esc?.sigla || esc?.nome || '',
+                });
+              }
+              opcoesPdfAtletismo = { validAtletaIds, atletaInfoMap };
+              estrutura = {
+                ...estrutura,
+                provas: sanitizarProvasAtletismo(
+                  estrutura.provas as ProvaAtletismoBalizamento[],
+                  (atletaId) => validAtletaIds.has(atletaId),
+                  (atletaId) => atletaInfoMap.get(atletaId)
+                ).provas,
+              };
+            }
             const fin: FinalizacaoCampeonato | null = estrutura?.finalizacao || null;
             const isTabela = ch.formato === 'BERGER_UNICO';
             const podeResortear =
@@ -1484,7 +1520,7 @@ export function PainelChaveamentoOficial({
 
                     <button
                       type="button"
-                      onClick={() => gerarPdfChaveamentoOficial(ch, partidasDoChav)}
+                      onClick={() => gerarPdfChaveamentoOficial(ch, partidasDoChav, opcoesPdfAtletismo)}
                       className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-xs font-semibold flex items-center gap-1 cursor-pointer"
                       title="Gerar PDF em formato Tabela Oficial"
                     >

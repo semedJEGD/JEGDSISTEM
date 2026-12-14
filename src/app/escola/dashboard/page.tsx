@@ -35,9 +35,11 @@ import {
   PlusCircle,
   X,
   BookOpen,
-  ClipboardList
+  ClipboardList,
+  Lock
 } from 'lucide-react';
 import { JegdStorage } from '@/lib/storage';
+import { INSCRICOES_ESCOLAS_BLOQUEADAS, MENSAGEM_BLOQUEIO_INSCRICOES } from '@/lib/inscricoes-lock';
 import { JegdPdfGenerator } from '@/lib/pdf-generator';
 import {
   Escola,
@@ -75,6 +77,7 @@ export default function EscolaDashboardPage() {
   const [perfilAtivo, setPerfilAtivo] = useState<PerfilAtivoEscola | null>(null);
   const [modalPerfilAberto, setModalPerfilAberto] = useState(false);
   const [homologacao, setHomologacao] = useState<HomologacaoDirecao>({ homologado: false });
+  const [isCoordenador, setIsCoordenador] = useState(false);
 
   // Sincronização Online
   const [sincronizandoOnline, setSincronizandoOnline] = useState(false);
@@ -118,6 +121,7 @@ export default function EscolaDashboardPage() {
 
   useEffect(() => {
     JegdStorage.init();
+    setIsCoordenador(JegdStorage.isAdminAuth());
     const atual = JegdStorage.getCurrentEscola();
     if (!atual) {
       router.push('/escola/login');
@@ -255,7 +259,13 @@ export default function EscolaDashboardPage() {
     });
   }, [atletaEditando, escola, nomeCompleto, dataNascimento, documentoNumero, matricula, semDocumento]);
 
+  const inscricoesBloqueadas = INSCRICOES_ESCOLAS_BLOQUEADAS && !isCoordenador;
+
   const handleAbrirModalNovoAtleta = (manterFeedback: boolean | React.MouseEvent = false) => {
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     setAtletaEditando(null);
     setErroSalvarAtleta(null);
     if (manterFeedback !== true) setUltimoAtletaSalvo(null);
@@ -276,6 +286,10 @@ export default function EscolaDashboardPage() {
   };
 
   const handleAbrirModalEditarAtleta = (atleta: Atleta) => {
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     setAtletaEditando(atleta);
     setErroSalvarAtleta(null);
     setUltimoAtletaSalvo(null);
@@ -298,6 +312,10 @@ export default function EscolaDashboardPage() {
 
   const handleSalvarAtleta = async (continuar: boolean = false) => {
     if (!escola || salvandoAtleta) return;
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
 
     if (!nomeCompleto.trim() || !dataNascimento || (!semDocumento && !documentoNumero.trim())) {
       alert('Por favor, preencha o Nome Completo, Data de Nascimento e Documento do estudante (ou marque a opção "Aluno sem documentos").');
@@ -397,6 +415,10 @@ export default function EscolaDashboardPage() {
 
   const handleExcluirAtleta = async (atleta: Atleta) => {
     if (!escola) return;
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     if (confirm(`Deseja realmente remover o aluno "${atleta.nomeCompleto}"? Ele também sairá das equipes desta escola.`)) {
       await JegdStorage.deleteAtleta(atleta.id);
       carregarDados(escola.id);
@@ -577,6 +599,10 @@ export default function EscolaDashboardPage() {
 
   const handleHomologarDirecao = () => {
     if (!escola) return;
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     const autor = perfilAtivo?.nome || escola.responsavelNome || 'Professor / Direção da Escola';
     if (confirm(`Confirmar Homologação Oficial da Escola ${escola.nome}?\n\nO responsável atesta a matrícula e frequência regular de todos os ${atletas.length} atletas inscritos perante a SEMED.`)) {
       JegdStorage.setHomologacaoDirecao(escola.id, true, autor);
@@ -587,6 +613,10 @@ export default function EscolaDashboardPage() {
 
   const handleRevogarHomologacao = () => {
     if (!escola) return;
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     if (confirm('Deseja reabrir a delegação da escola para edições dos professores?')) {
       JegdStorage.setHomologacaoDirecao(escola.id, false);
       setHomologacao(JegdStorage.getHomologacaoDirecao(escola.id));
@@ -595,6 +625,10 @@ export default function EscolaDashboardPage() {
 
   const handleToggleValidarEquipe = (insc: InscricaoEquipe) => {
     if (!escola) return;
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     const modConfig = modalidades.find(m => m.codigo === insc.modalidadeCodigo);
     const limiteMax = modConfig?.maxAtletas || 10;
     const limiteMin = modConfig?.minAtletas || 1;
@@ -642,6 +676,10 @@ export default function EscolaDashboardPage() {
 
   // Funções de Comissão Técnica
   const handleAbrirModalNovaComissao = () => {
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     setMembroEditando(null);
     setComissaoNome('');
     setComissaoFuncao('TECNICO');
@@ -653,6 +691,10 @@ export default function EscolaDashboardPage() {
   };
 
   const handleAbrirModalEditarComissao = (m: MembroComissao) => {
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     setMembroEditando(m);
     setComissaoNome(m.nomeCompleto);
     setComissaoFuncao(m.funcao);
@@ -666,6 +708,10 @@ export default function EscolaDashboardPage() {
   const handleSalvarComissao = (e: React.FormEvent) => {
     e.preventDefault();
     if (!escola) return;
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     if (!comissaoNome.trim() || !comissaoCpf.trim()) {
       alert('Preencha o nome completo e CPF do profissional.');
       return;
@@ -687,6 +733,10 @@ export default function EscolaDashboardPage() {
 
   const handleExcluirComissao = (m: MembroComissao) => {
     if (!escola) return;
+    if (inscricoesBloqueadas) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     if (confirm(`Remover o membro "${m.nomeCompleto}" da comissão técnica?`)) {
       JegdStorage.deleteComissao(m.id);
       setComissao(JegdStorage.getComissao(escola.id));
@@ -795,14 +845,21 @@ export default function EscolaDashboardPage() {
             </button>
 
             {/* Cadastrar Aluno (Botão Primário) */}
-            <button
-              type="button"
-              onClick={handleAbrirModalNovoAtleta}
-              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium shadow-2xs flex items-center gap-1.5 transition-colors active:scale-95"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Cadastrar Aluno</span>
-            </button>
+            {inscricoesBloqueadas ? (
+              <span className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 text-xs font-semibold flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Inscrições Encerradas</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleAbrirModalNovoAtleta}
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium shadow-2xs flex items-center gap-1.5 transition-colors active:scale-95"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Cadastrar Aluno</span>
+              </button>
+            )}
 
             {/* Sair */}
             <button
@@ -819,6 +876,21 @@ export default function EscolaDashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* ================= BANNER DE BLOQUEIO DE INSCRIÇÕES ================= */}
+      {inscricoesBloqueadas && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl p-3.5 sm:p-4 flex items-start gap-3 shadow-2xs">
+          <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+          <div className="text-xs leading-relaxed">
+            <p className="font-bold text-amber-900 uppercase tracking-wide">
+              Inscrições e Edições Bloqueadas pela Coordenação SEMED
+            </p>
+            <p className="text-amber-800 mt-0.5">
+              O prazo para novas inscrições, edições e exclusões pelo acesso da escola e professores foi encerrado. O painel permanece liberado para consulta de alunos, equipes e impressão de crachás, fichas e súmulas em PDF.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* ================= FAIXA COMPACTA DE MÉTRICAS (1 LINHA) ================= */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
@@ -1068,14 +1140,16 @@ export default function EscolaDashboardPage() {
                 <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
                   Cadastre seus atletas nas modalidades desejadas. As equipes serão formadas automaticamente em tempo real!
                 </p>
-                <button
-                  type="button"
-                  onClick={handleAbrirModalNovoAtleta}
-                  className="mt-4 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs inline-flex items-center gap-1.5 shadow-2xs"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Cadastrar Primeiro Aluno</span>
-                </button>
+                {!inscricoesBloqueadas && (
+                  <button
+                    type="button"
+                    onClick={handleAbrirModalNovoAtleta}
+                    className="mt-4 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs inline-flex items-center gap-1.5 shadow-2xs"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Cadastrar Primeiro Aluno</span>
+                  </button>
+                )}
               </div>
             ) : atletasFiltrados.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
@@ -1129,22 +1203,26 @@ export default function EscolaDashboardPage() {
                       </span>
 
                       <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleAbrirModalEditarAtleta(atleta)}
-                          className="p-1 rounded-md hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-colors"
-                          title="Editar aluno"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleExcluirAtleta(atleta)}
-                          className="p-1 rounded-md hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
-                          title="Excluir aluno"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {!inscricoesBloqueadas && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleAbrirModalEditarAtleta(atleta)}
+                              className="p-1 rounded-md hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-colors"
+                              title="Editar aluno"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleExcluirAtleta(atleta)}
+                              className="p-1 rounded-md hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
+                              title="Excluir aluno"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleGerarCrachaIndividual(atleta)}
@@ -1203,22 +1281,26 @@ export default function EscolaDashboardPage() {
                         <td className="p-3 text-slate-500">{atleta.cadastradoPor || 'Escola'}</td>
                         <td className="p-3 text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleAbrirModalEditarAtleta(atleta)}
-                              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 transition-colors"
-                              title="Editar"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleExcluirAtleta(atleta)}
-                              className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
-                              title="Excluir"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {!inscricoesBloqueadas && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAbrirModalEditarAtleta(atleta)}
+                                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 transition-colors"
+                                  title="Editar"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleExcluirAtleta(atleta)}
+                                  className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
+                                  title="Excluir"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleGerarCrachaIndividual(atleta)}
@@ -1249,14 +1331,16 @@ export default function EscolaDashboardPage() {
                 À medida que os atletas são cadastrados nas modalidades, suas equipes são montadas aqui.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleAbrirModalNovoAtleta}
-              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs flex items-center gap-1.5 shadow-2xs transition-colors"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>+ Adicionar Aluno à Equipe</span>
-            </button>
+            {!inscricoesBloqueadas && (
+              <button
+                type="button"
+                onClick={handleAbrirModalNovoAtleta}
+                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs flex items-center gap-1.5 shadow-2xs transition-colors"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>+ Adicionar Aluno à Equipe</span>
+              </button>
+            )}
           </div>
 
           {inscricoes.length === 0 ? (
@@ -1334,26 +1418,28 @@ export default function EscolaDashboardPage() {
                     </div>
 
                     <div className="flex items-center gap-1.5 w-full lg:w-auto justify-end flex-wrap shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleValidarEquipe(insc)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-2xs transition-colors ${insc.status === 'VALIDADA'
-                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
-                          : (excedeLimite || abaixoMinimo)
-                            ? 'bg-amber-500 hover:bg-amber-600 text-white'
-                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                          }`}
-                        title={
-                          insc.status === 'VALIDADA'
-                            ? 'Equipe validada pela escola. Clique para reabrir.'
+                      {!inscricoesBloqueadas && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleValidarEquipe(insc)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-2xs transition-colors ${insc.status === 'VALIDADA'
+                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
                             : (excedeLimite || abaixoMinimo)
-                              ? 'Equipe irregular (excede limite). Clique para instruções.'
-                              : 'Validar e homologar esta equipe'
-                        }
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{insc.status === 'VALIDADA' ? 'Validada' : (excedeLimite || abaixoMinimo) ? 'Regularizar' : 'Validar Equipe'}</span>
-                      </button>
+                              ? 'bg-amber-500 hover:bg-amber-600 text-white'
+                              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            }`}
+                          title={
+                            insc.status === 'VALIDADA'
+                              ? 'Equipe validada pela escola. Clique para reabrir.'
+                              : (excedeLimite || abaixoMinimo)
+                                ? 'Equipe irregular (excede limite). Clique para instruções.'
+                                : 'Validar e homologar esta equipe'
+                          }
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>{insc.status === 'VALIDADA' ? 'Validada' : (excedeLimite || abaixoMinimo) ? 'Regularizar' : 'Validar Equipe'}</span>
+                        </button>
+                      )}
 
                       <button
                         onClick={() => handleGerarFichaPdf(insc)}
@@ -1434,7 +1520,12 @@ export default function EscolaDashboardPage() {
               </p>
             </div>
 
-            {homologacao.homologado ? (
+            {inscricoesBloqueadas ? (
+              <span className="px-3.5 py-2 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-center gap-1.5 shrink-0">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Alterações bloqueadas pela SEMED</span>
+              </span>
+            ) : homologacao.homologado ? (
               <button
                 type="button"
                 onClick={handleRevogarHomologacao}
@@ -1466,14 +1557,16 @@ export default function EscolaDashboardPage() {
                 Profissionais de Educação Física e técnicos autorizados a acompanhar os estudantes nas partidas.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleAbrirModalNovaComissao}
-              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs flex items-center gap-1.5 shadow-2xs transition-colors"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>+ Adicionar Profissional</span>
-            </button>
+            {!inscricoesBloqueadas && (
+              <button
+                type="button"
+                onClick={handleAbrirModalNovaComissao}
+                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs flex items-center gap-1.5 shadow-2xs transition-colors"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>+ Adicionar Profissional</span>
+              </button>
+            )}
           </div>
 
           {comissao.length === 0 ? (
@@ -1506,24 +1599,26 @@ export default function EscolaDashboardPage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-end gap-1 pt-2 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => handleAbrirModalEditarComissao(m)}
-                      className="p-1 rounded-md hover:bg-slate-100 text-slate-600 transition-colors"
-                      title="Editar profissional"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleExcluirComissao(m)}
-                      className="p-1 rounded-md hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
-                      title="Excluir profissional"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  {!inscricoesBloqueadas && (
+                    <div className="flex items-center justify-end gap-1 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => handleAbrirModalEditarComissao(m)}
+                        className="p-1 rounded-md hover:bg-slate-100 text-slate-600 transition-colors"
+                        title="Editar profissional"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExcluirComissao(m)}
+                        className="p-1 rounded-md hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
+                        title="Excluir profissional"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

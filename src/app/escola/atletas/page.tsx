@@ -26,9 +26,11 @@ import {
   Layers,
   ChevronRight,
   Printer,
-  QrCode
+  QrCode,
+  Lock
 } from 'lucide-react';
 import { JegdStorage } from '@/lib/storage';
+import { INSCRICOES_ESCOLAS_BLOQUEADAS, MENSAGEM_BLOQUEIO_INSCRICOES } from '@/lib/inscricoes-lock';
 import { JegdPdfGenerator } from '@/lib/pdf-generator';
 import { Escola, Atleta, Genero, TipoDocumento, ModalidadeConfig, ModalidadeCodigo, CategoriaIdade, PerfilAtivoEscola } from '@/types/jegd';
 import { JegdsRulesService, PROVAS_ATLETISMO_POR_CATEGORIA } from '@/services/jegds-rules';
@@ -164,6 +166,10 @@ export default function EscolaAtletasPage() {
   }, []);
 
   const handleAbrirModalNovo = (manterFeedback: boolean | React.MouseEvent = false) => {
+    if (INSCRICOES_ESCOLAS_BLOQUEADAS && !isCoordenador) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     setAtletaEditando(null);
     setErroSalvarAtleta(null);
     if (manterFeedback !== true) setUltimoAtletaSalvo(null);
@@ -188,6 +194,10 @@ export default function EscolaAtletasPage() {
   };
 
   const handleAbrirModalEditar = (atleta: Atleta) => {
+    if (INSCRICOES_ESCOLAS_BLOQUEADAS && !isCoordenador) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     setAtletaEditando(atleta);
     setErroSalvarAtleta(null);
     setUltimoAtletaSalvo(null);
@@ -289,6 +299,10 @@ export default function EscolaAtletasPage() {
 
   const handleSalvarAtleta = async (cadastrarProximo: boolean = false) => {
     if (!escola || salvandoAtleta) return;
+    if (INSCRICOES_ESCOLAS_BLOQUEADAS && !isCoordenador) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
 
     if (!nomeCompleto.trim() || !dataNascimento || (!semDocumento && !documentoNumero.trim())) {
       alert('Por favor, preencha o Nome Completo, Data de Nascimento e Documento do estudante (ou marque a opção "Aluno sem documentos").');
@@ -399,6 +413,10 @@ export default function EscolaAtletasPage() {
   };
 
   const handleExcluirAtleta = async (id: string, nome: string) => {
+    if (INSCRICOES_ESCOLAS_BLOQUEADAS && !isCoordenador) {
+      alert(MENSAGEM_BLOQUEIO_INSCRICOES);
+      return;
+    }
     if (confirm(`Deseja realmente remover o aluno "${nome}"? Ele também será removido das equipes vinculadas.`)) {
       await JegdStorage.deleteAtleta(id);
       if (escola) setAtletas(JegdStorage.getAtletas(escola.id));
@@ -482,8 +500,24 @@ export default function EscolaAtletasPage() {
     }
   };
 
+  const inscricoesBloqueadas = INSCRICOES_ESCOLAS_BLOQUEADAS && !isCoordenador;
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+
+      {inscricoesBloqueadas && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl p-3.5 sm:p-4 flex items-start gap-3 shadow-2xs">
+          <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+          <div className="text-xs leading-relaxed">
+            <p className="font-bold text-amber-900 uppercase tracking-wide">
+              Inscrições e Edições Bloqueadas pela Coordenação SEMED
+            </p>
+            <p className="text-amber-800 mt-0.5">
+              Novas inscrições, edições e exclusões pelo acesso da escola/professor estão encerradas. Você pode consultar os alunos e gerar crachás em PDF normalmente.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* 1. BARRA DE PERFIL ATIVO (DIRETOR / PROFESSOR) */}
       <div className="bg-white border border-slate-200/90 rounded-xl p-3 sm:p-3.5 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -547,13 +581,15 @@ export default function EscolaAtletasPage() {
             </button>
           )}
 
-          <button
-            onClick={handleAbrirModalNovo}
-            className="w-full sm:w-auto px-4 sm:px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs sm:text-sm shadow-xs flex items-center justify-center gap-2 transition-colors shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Cadastrar Aluno & Inscrever</span>
-          </button>
+          {!inscricoesBloqueadas && (
+            <button
+              onClick={handleAbrirModalNovo}
+              className="w-full sm:w-auto px-4 sm:px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs sm:text-sm shadow-xs flex items-center justify-center gap-2 transition-colors shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Cadastrar Aluno & Inscrever</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -672,13 +708,15 @@ export default function EscolaAtletasPage() {
           <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
             Cadastre os alunos-atletas da sua escola. Na 2ª etapa você já escolhe a modalidade e forma a equipe automaticamente!
           </p>
-          <button
-            onClick={handleAbrirModalNovo}
-            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-2xs transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Cadastrar Primeiro Aluno</span>
-          </button>
+          {!inscricoesBloqueadas && (
+            <button
+              onClick={handleAbrirModalNovo}
+              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Cadastrar Primeiro Aluno</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-6">
@@ -709,6 +747,7 @@ export default function EscolaAtletasPage() {
                     onGerarCracha={handleGerarCrachaIndividual}
                     onEditar={handleAbrirModalEditar}
                     onExcluir={handleExcluirAtleta}
+                    somenteLeitura={inscricoesBloqueadas}
                   />
                 ))}
               </div>

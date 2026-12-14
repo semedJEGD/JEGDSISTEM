@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import {
+  INSCRICOES_ESCOLAS_BLOQUEADAS,
+  MENSAGEM_BLOQUEIO_INSCRICOES,
+  isOperadorAdminRequest,
+} from '@/lib/inscricoes-lock';
 
 export const preferredRegion = ['gru1'];
 import bcrypt from 'bcryptjs';
@@ -88,6 +93,12 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    if (INSCRICOES_ESCOLAS_BLOQUEADAS && !isOperadorAdminRequest(request)) {
+      return NextResponse.json(
+        { success: false, error: MENSAGEM_BLOQUEIO_INSCRICOES, code: 'INSCRICOES_BLOQUEADAS' },
+        { status: 403 }
+      );
+    }
     const body = await request.json();
     const { id, municipioId, nome, cpf, email, telefone, senhaHash, papel, escolaId } = body;
 

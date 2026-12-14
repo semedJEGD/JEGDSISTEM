@@ -12,10 +12,12 @@ import {
   MapPin, 
   Settings, 
   Sparkles,
-  Mail
+  Mail,
+  Lock
 } from 'lucide-react';
 import Link from 'next/link';
 import { JegdStorage } from '@/lib/storage';
+import { INSCRICOES_ESCOLAS_BLOQUEADAS } from '@/lib/inscricoes-lock';
 import { JegdCloudSync } from '@/lib/storage/cloud-sync';
 import { Escola, Usuario, Municipio } from '@/types/jegd';
 import { FormLoginCpf } from './components/FormLoginCpf';
@@ -637,6 +639,15 @@ function LoginContent() {
           {/* ÁREA DO PROFESSOR */}
           {tipoAcesso === 'ESCOLA' && (
             <div>
+              {INSCRICOES_ESCOLAS_BLOQUEADAS && (
+                <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-[11px] font-medium flex items-start gap-2">
+                  <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="font-bold">Inscrições encerradas:</strong> novas inscrições e edições estão bloqueadas. Entre apenas para consultar alunos e imprimir crachás/súmulas.
+                  </span>
+                </div>
+              )}
+
               <div className="flex border-b border-[#E2EAE5] mb-4">
                 <button
                   type="button"
@@ -648,23 +659,25 @@ function LoginContent() {
                   }`}
                 >
                   <Mail className="w-3.5 h-3.5" />
-                  <span>Entrar com E-mail</span>
+                  <span>Entrar com E-mail / CPF</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => { setModoEscola('CADASTRO'); setErro(''); }}
-                  className={`flex-1 pb-2.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border-b-2 ${
-                    modoEscola === 'CADASTRO'
-                      ? 'border-[#00A878] text-[#00A878]'
-                      : 'border-transparent text-[#68756E] hover:text-[#17221D]'
-                  }`}
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Primeiro Acesso / Cadastrar</span>
-                </button>
+                {!INSCRICOES_ESCOLAS_BLOQUEADAS && (
+                  <button
+                    type="button"
+                    onClick={() => { setModoEscola('CADASTRO'); setErro(''); }}
+                    className={`flex-1 pb-2.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border-b-2 ${
+                      modoEscola === 'CADASTRO'
+                        ? 'border-[#00A878] text-[#00A878]'
+                        : 'border-transparent text-[#68756E] hover:text-[#17221D]'
+                    }`}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Primeiro Acesso / Cadastrar</span>
+                  </button>
+                )}
               </div>
 
-              {modoEscola === 'LOGIN' && (
+              {(modoEscola === 'LOGIN' || INSCRICOES_ESCOLAS_BLOQUEADAS) && (
                 <FormLoginCpf
                   loginCpf={loginCpf}
                   setLoginCpf={(v) => setLoginCpf(formatIdentificador(v))}
@@ -676,10 +689,11 @@ function LoginContent() {
                   onAlternarModoCadastro={() => { setModoEscola('CADASTRO'); setErro(''); }}
                   placeholderEmail={escolas.length > 0 && escolas[0].loginEmail ? `ex: ${escolas[0].loginEmail}` : `ex: escola@semed.${municipioAtual?.slug || 'gov'}.br`}
                   carregando={carregando}
+                  ocultarLinkCadastro={INSCRICOES_ESCOLAS_BLOQUEADAS}
                 />
               )}
 
-              {modoEscola === 'CADASTRO' && (
+              {!INSCRICOES_ESCOLAS_BLOQUEADAS && modoEscola === 'CADASTRO' && (
                 <FormCadastroProfessor
                   cadNome={cadNome}
                   setCadNome={setCadNome}

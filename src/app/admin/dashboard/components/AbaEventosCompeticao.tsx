@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Tv,
   Newspaper,
@@ -76,6 +76,8 @@ export function AbaEventosCompeticao({
   });
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
+  const [placarDrafts, setPlacarDrafts] = useState<Record<string, { a: string; b: string }>>({});
+  const placarTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   const hojeIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
@@ -164,6 +166,13 @@ export function AbaEventosCompeticao({
   useEffect(() => {
     carregarDados(false);
   }, [carregarDados]);
+
+  useEffect(() => {
+    const timers = placarTimersRef.current;
+    return () => {
+      Object.values(timers).forEach(clearTimeout);
+    };
+  }, []);
 
   const escolasOrdenadas = useMemo(
     () => [...escolas].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
@@ -345,29 +354,117 @@ export function AbaEventosCompeticao({
     }
   };
 
-  const handleAtualizarPlacar = async (partida: PartidaEventoItem, deltaA: number, deltaB: number) => {
-    const novoA = Math.max(0, partida.placarA + deltaA);
-    const novoB = Math.max(0, partida.placarB + deltaB);
+  const parseScoreInput = (raw: string) => {
+    const clean = raw.replace(/\D/g, '');
+    if (!clean) return 0;
+    return Math.max(0, Math.min(999, parseInt(clean, 10)));
+  };
+
+  const getPlacarDraft = (p: PartidaEventoItem) => {
+    const d = placarDrafts[p.id];
+    const aStr = d ? d.a : String(p.placarA);
+    const bStr = d ? d.b : String(p.placarB);
+    const a = parseScoreInput(aStr);
+    const b = parseScoreInput(bStr);
+    return { aStr, bStr, a, b, alterado: a !== p.placarA || b !== p.placarB };
+  };
+
+  const cancelarTimerPlacar = (partidaId: string) => {
+    if (placarTimersRef.current[partidaId]) {
+      clearTimeout(placarTimersRef.current[partidaId]);
+      delete placarTimersRef.current[partidaId];
+    }
+  };
+
+  const handleEditarPlacarInput = (p: PartidaEventoItem, lado: 'A' | 'B', rawValor: string) => {
+    cancelarTimerPlacar(p.id);
+    const clean = rawValor.replace(/\D/g, '').slice(0, 3);
+    setPlacarDrafts((prev) => {
+      const atual = prev[p.id] ?? { a: String(p.placarA), b: String(p.placarB) };
+      return {
+        ...prev,
+        [p.id]: lado === 'A' ? { ...atual, a: clean } : { ...atual, b: clean },
+      };
+    });
+  };
+
+  const handleAtualizarPlacar = (partida: PartidaEventoItem, deltaA: number, deltaB: number) => {
+    const draft = getPlacarDraft(partida);
+    const novoA = Math.max(0, draft.a + deltaA);
+    const novoB = Math.max(0, draft.b + deltaB);
+    const novoStatus = partida.status === 'AGENDADO' ? 'AO_VIVO' : partida.status;
+
+    setPlacarDrafts((prev) => ({
+      ...prev,
+      [partida.id]: { a: String(novoA), b: String(novoB) },
+    }));
+    setBundle((prev) => ({
+      ...prev,
+      partidas: prev.partidas.map((item) =>
+        item.id === partida.id ? { ...item, placarA: novoA, placarB: novoB, status: novoStatus } : item
+      ),
+    }));
+
+    cancelarTimerPlacar(partida.id);
+    placarTimersRef.current[partida.id] = setTimeout(async () => {
+      delete placarTimersRef.current[partida.id];
+      try {
+        await EventosApi.atualizar('partida', partida.id, {
+          placarA: novoA,
+          placarB: novoB,
+          status: novoStatus,
+        });
+        setPlacarDrafts((prev) => {
+          const next = { ...prev };
+          delete next[partida.id];
+          return next;
+        });
+        await carregarDados(true);
+      } catch (err: any) {
+        alert(err.message || 'Erro ao atualizar placar');
+      }
+    }, 650);
+  };
+
+  const handleSalvarPlacarRapido = async (partida: PartidaEventoItem) => {
+    cancelarTimerPlacar(partida.id);
+    const draft = getPlacarDraft(partida);
+    const novoStatus = partida.status === 'AGENDADO' ? 'AO_VIVO' : partida.status;
     try {
+      setBundle((prev) => ({
+        ...prev,
+        partidas: prev.partidas.map((item) =>
+          item.id === partida.id ? { ...item, placarA: draft.a, placarB: draft.b, status: novoStatus } : item
+        ),
+      }));
       await EventosApi.atualizar('partida', partida.id, {
-        placarA: novoA,
-        placarB: novoB,
-        status: partida.status === 'AGENDADO' ? 'AO_VIVO' : partida.status,
+        placarA: draft.a,
+        placarB: draft.b,
+        status: novoStatus,
       });
-      await carregarDados();
+      setPlacarDrafts((prev) => {
+        const next = { ...prev };
+        delete next[partida.id];
+        return next;
+      });
+      await carregarDados(true);
     } catch (err: any) {
-      alert(err.message || 'Erro ao atualizar placar');
+      alert(err.message || 'Erro ao salvar placar');
     }
   };
 
   const handleMudarStatusPartida = async (partida: PartidaEventoItem, status: string, woLado?: 'A' | 'B') => {
+    cancelarTimerPlacar(partida.id);
+    const draft = getPlacarDraft(partida);
     try {
       let dados: Record<string, any> = { status };
       if (status === 'ENCERRADO') {
+        dados.placarA = draft.a;
+        dados.placarB = draft.b;
         dados.vencedorEscolaId =
-          partida.placarA > partida.placarB
+          draft.a > draft.b
             ? partida.escolaAId
-            : partida.placarB > partida.placarA
+            : draft.b > draft.a
             ? partida.escolaBId
             : null;
       } else if (status === 'WO' && woLado) {
@@ -379,6 +476,15 @@ export function AbaEventosCompeticao({
           vencedorEscolaId: woLado === 'A' ? partida.escolaBId : partida.escolaAId,
         };
       }
+      setBundle((prev) => ({
+        ...prev,
+        partidas: prev.partidas.map((item) => (item.id === partida.id ? { ...item, ...dados } : item)),
+      }));
+      setPlacarDrafts((prev) => {
+        const next = { ...prev };
+        delete next[partida.id];
+        return next;
+      });
       await EventosApi.atualizar('partida', partida.id, dados);
 
       // Avança automaticamente classificados/vencedores no mata-mata desta categoria
@@ -398,7 +504,7 @@ export function AbaEventosCompeticao({
         }
       }
 
-      await carregarDados();
+      await carregarDados(true);
     } catch (err: any) {
       alert(err.message || 'Erro ao atualizar status da partida');
     }
@@ -797,7 +903,9 @@ export function AbaEventosCompeticao({
                 Nenhuma partida cadastrada ainda. Crie a primeira acima ou use o gerador de grupos!
               </div>
             ) : (
-              bundle.partidas.map((p) => (
+              bundle.partidas.map((p) => {
+                const draft = getPlacarDraft(p);
+                return (
                 <div
                   key={p.id}
                   className={`bg-white rounded-2xl p-4 border shadow-2xs space-y-3 ${
@@ -831,13 +939,14 @@ export function AbaEventosCompeticao({
                     </span>
                   </div>
 
-                  {/* Placar com botões +1 / -1 */}
-                  <div className="grid grid-cols-7 items-center gap-2 bg-[#F7F9F8] rounded-xl p-3 border border-[#E2EAE5]">
-                    <div className="col-span-3 text-right">
+                  {/* Placar com digitação direta + botões rápidos +1 / -1 */}
+                  <div className="grid grid-cols-12 items-center gap-2 bg-[#F7F9F8] rounded-xl p-3 border border-[#E2EAE5]">
+                    <div className="col-span-4 text-right">
                       <p className="text-xs font-black text-[#17221D] truncate">{p.escolaASigla || p.escolaANome}</p>
                       <div className="flex items-center justify-end gap-1 mt-1.5">
                         <button
                           type="button"
+                          tabIndex={-1}
                           onClick={() => handleAtualizarPlacar(p, -1, 0)}
                           className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 font-black text-xs hover:bg-slate-100 cursor-pointer"
                         >
@@ -845,6 +954,7 @@ export function AbaEventosCompeticao({
                         </button>
                         <button
                           type="button"
+                          tabIndex={-1}
                           onClick={() => handleAtualizarPlacar(p, 1, 0)}
                           className="w-7 h-7 rounded-lg bg-[#00A878] text-white font-black text-xs hover:bg-[#087A5B] cursor-pointer"
                         >
@@ -853,17 +963,52 @@ export function AbaEventosCompeticao({
                       </div>
                     </div>
 
-                    <div className="col-span-1 text-center">
-                      <span className="text-xl font-black text-[#17221D]">
-                        {p.placarA}×{p.placarB}
-                      </span>
+                    <div className="col-span-4 flex items-center justify-center gap-1.5">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        aria-label={`Placar ${p.escolaASigla || p.escolaANome}`}
+                        value={draft.aStr}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => handleEditarPlacarInput(p, 'A', e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleMudarStatusPartida(p, 'ENCERRADO');
+                          }
+                        }}
+                        className={`w-12 h-10 text-center text-lg font-black tabular-nums rounded-lg border focus:outline-none focus:ring-2 focus:ring-[#00A878]/40 focus:border-[#00A878] ${
+                          draft.alterado ? 'border-[#00A878] bg-emerald-50 text-[#087A5B]' : 'border-slate-200 bg-white text-[#17221D]'
+                        }`}
+                      />
+                      <span className="text-lg font-black text-slate-400">×</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        aria-label={`Placar ${p.escolaBSigla || p.escolaBNome}`}
+                        value={draft.bStr}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => handleEditarPlacarInput(p, 'B', e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleMudarStatusPartida(p, 'ENCERRADO');
+                          }
+                        }}
+                        className={`w-12 h-10 text-center text-lg font-black tabular-nums rounded-lg border focus:outline-none focus:ring-2 focus:ring-[#00A878]/40 focus:border-[#00A878] ${
+                          draft.alterado ? 'border-[#00A878] bg-emerald-50 text-[#087A5B]' : 'border-slate-200 bg-white text-[#17221D]'
+                        }`}
+                      />
                     </div>
 
-                    <div className="col-span-3 text-left">
+                    <div className="col-span-4 text-left">
                       <p className="text-xs font-black text-[#17221D] truncate">{p.escolaBSigla || p.escolaBNome}</p>
                       <div className="flex items-center justify-start gap-1 mt-1.5">
                         <button
                           type="button"
+                          tabIndex={-1}
                           onClick={() => handleAtualizarPlacar(p, 0, 1)}
                           className="w-7 h-7 rounded-lg bg-[#00A878] text-white font-black text-xs hover:bg-[#087A5B] cursor-pointer"
                         >
@@ -871,6 +1016,7 @@ export function AbaEventosCompeticao({
                         </button>
                         <button
                           type="button"
+                          tabIndex={-1}
                           onClick={() => handleAtualizarPlacar(p, 0, -1)}
                           className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 font-black text-xs hover:bg-slate-100 cursor-pointer"
                         >
@@ -893,6 +1039,15 @@ export function AbaEventosCompeticao({
                     </span>
 
                     <div className="flex items-center gap-1.5">
+                      {draft.alterado && (
+                        <button
+                          type="button"
+                          onClick={() => handleSalvarPlacarRapido(p)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0F2540] font-bold cursor-pointer"
+                        >
+                          Salvar
+                        </button>
+                      )}
                       {p.status !== 'AO_VIVO' && (
                         <button
                           type="button"
@@ -908,7 +1063,7 @@ export function AbaEventosCompeticao({
                           onClick={() => handleMudarStatusPartida(p, 'ENCERRADO')}
                           className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white font-bold cursor-pointer flex items-center gap-1"
                         >
-                          <CheckCircle2 className="w-3 h-3" /> Encerrar
+                          <CheckCircle2 className="w-3 h-3" /> {draft.alterado ? 'Salvar e Encerrar' : 'Encerrar'}
                         </button>
                       )}
                       <button
@@ -922,7 +1077,8 @@ export function AbaEventosCompeticao({
                     </div>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

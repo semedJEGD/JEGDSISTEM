@@ -283,6 +283,7 @@ export interface ProvaAtletismoBalizamento {
   series: SerieAtletismo[]; // Fase ativa/atual para retrocompatibilidade
   fases?: FaseAtletismo[];
   finalizada?: boolean;
+  editadaManualmente?: boolean;
   podio?: {
     ouro?: RaiaAtletismo | null;
     prata?: RaiaAtletismo | null;

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Trophy,
   CheckCircle2,
@@ -154,6 +154,9 @@ export function ChaveamentoInterativo({
   const [filtroQuadra, setFiltroQuadra] = useState('TODAS');
 
   const [ocupadoId, setOcupadoId] = useState<string | null>(null);
+  const [placarDrafts, setPlacarDrafts] = useState<Record<string, { a: string; b: string }>>({});
+  const [otimistas, setOtimistas] = useState<Record<string, Partial<PartidaEventoItem>>>({});
+  const debounceTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [editandoSlot, setEditandoSlot] = useState<{ partidaId: string; lado: 'A' | 'B' } | null>(null);
   const [escolaSelecionadaId, setEscolaSelecionadaId] = useState('');
   const [avisoAvanco, setAvisoAvanco] = useState<string | null>(null);
@@ -226,9 +229,21 @@ export function ChaveamentoInterativo({
 
   const finalizacaoSalva: FinalizacaoCampeonato | null = estruturaObj?.finalizacao || null;
 
+  useEffect(() => {
+    const timers = debounceTimersRef.current;
+    return () => {
+      Object.values(timers).forEach(clearTimeout);
+    };
+  }, []);
+
+  const partidasComOtimismo = useMemo(
+    () => partidas.map((p) => (otimistas[p.id] ? { ...p, ...otimistas[p.id] } : p)),
+    [partidas, otimistas]
+  );
+
   const partidasOrdenadas = useMemo(
-    () => [...partidas].sort((a, b) => (a.numeroJogo || 0) - (b.numeroJogo || 0)),
-    [partidas]
+    () => [...partidasComOtimismo].sort((a, b) => (a.numeroJogo || 0) - (b.numeroJogo || 0)),
+    [partidasComOtimismo]
   );
 
   const partidasGrupos = useMemo(
@@ -575,19 +590,210 @@ export function ChaveamentoInterativo({
     }
   };
 
-  const handlePlacar = async (partida: PartidaEventoItem, deltaA: number, deltaB: number) => {
-    const novoA = Math.max(0, partida.placarA + deltaA);
-    const novoB = Math.max(0, partida.placarB + deltaB);
+  const parseScoreStr = (raw: string): number => {
+    const clean = raw.replace(/\D/g, '');
+    if (!clean) return 0;
+    return Math.max(0, Math.min(999, parseInt(clean, 10)));
+  };
+
+  const getDraftValues = (p: PartidaEventoItem) => {
+    const d = placarDrafts[p.id];
+    const aStr = d ? d.a : String(p.placarA);
+    const bStr = d ? d.b : String(p.placarB);
+    const a = parseScoreStr(aStr);
+    const b = parseScoreStr(bStr);
+    return {
+      aStr,
+      bStr,
+      a,
+      b,
+      alterado: a !== p.placarA || b !== p.placarB,
+    };
+  };
+
+  const cancelarDebouncePartida = (partidaId: string) => {
+    if (debounceTimersRef.current[partidaId]) {
+      clearTimeout(debounceTimersRef.current[partidaId]);
+      delete debounceTimersRef.current[partidaId];
+    }
+  };
+
+  const limparDraftPartida = (partidaId: string) => {
+    setPlacarDrafts((prev) => {
+      if (!(partidaId in prev)) return prev;
+      const next = { ...prev };
+      delete next[partidaId];
+      return next;
+    });
+  };
+
+  const limparOtimistaPartida = (partidaId: string) => {
+    setOtimistas((prev) => {
+      if (!(partidaId in prev)) return prev;
+      const next = { ...prev };
+      delete next[partidaId];
+      return next;
+    });
+  };
+
+  const handleEditarDraftInput = (p: PartidaEventoItem, lado: 'A' | 'B', rawValor: string) => {
+    cancelarDebouncePartida(p.id);
+    const clean = rawValor.replace(/\D/g, '').slice(0, 3);
+    setPlacarDrafts((prev) => {
+      const atual = prev[p.id] ?? { a: String(p.placarA), b: String(p.placarB) };
+      return {
+        ...prev,
+        [p.id]: lado === 'A' ? { ...atual, a: clean } : { ...atual, b: clean },
+      };
+    });
+  };
+
+  const handlePlacar = (partida: PartidaEventoItem, deltaA: number, deltaB: number) => {
+    const atual = getDraftValues(partida);
+    const novoA = Math.max(0, atual.a + deltaA);
+    const novoB = Math.max(0, atual.b + deltaB);
+    const novoStatus = partida.status === 'AGENDADO' ? 'AO_VIVO' : partida.status;
+
+    setPlacarDrafts((prev) => ({
+      ...prev,
+      [partida.id]: { a: String(novoA), b: String(novoB) },
+    }));
+    setOtimistas((prev) => ({
+      ...prev,
+      [partida.id]: { placarA: novoA, placarB: novoB, status: novoStatus },
+    }));
+
+    cancelarDebouncePartida(partida.id);
+    debounceTimersRef.current[partida.id] = setTimeout(async () => {
+      delete debounceTimersRef.current[partida.id];
+      try {
+        await EventosApi.atualizar('partida', partida.id, {
+          placarA: novoA,
+          placarB: novoB,
+          status: novoStatus,
+        });
+        limparDraftPartida(partida.id);
+        await onAtualizado();
+        limparOtimistaPartida(partida.id);
+      } catch (err: any) {
+        alert(err.message || 'Erro ao atualizar placar');
+      }
+    }, 650);
+  };
+
+  const handleSalvarPlacarSemEncerrar = async (partida: PartidaEventoItem) => {
+    cancelarDebouncePartida(partida.id);
+    const draft = getDraftValues(partida);
+    const novoStatus = partida.status === 'AGENDADO' ? 'AO_VIVO' : partida.status;
     try {
       setOcupadoId(partida.id);
+      setOtimistas((prev) => ({
+        ...prev,
+        [partida.id]: { placarA: draft.a, placarB: draft.b, status: novoStatus },
+      }));
       await EventosApi.atualizar('partida', partida.id, {
-        placarA: novoA,
-        placarB: novoB,
-        status: partida.status === 'AGENDADO' ? 'AO_VIVO' : partida.status,
+        placarA: draft.a,
+        placarB: draft.b,
+        status: novoStatus,
       });
+      limparDraftPartida(partida.id);
       await onAtualizado();
+      limparOtimistaPartida(partida.id);
     } catch (err: any) {
-      alert(err.message || 'Erro ao atualizar placar');
+      limparOtimistaPartida(partida.id);
+      alert(err.message || 'Erro ao salvar placar');
+    } finally {
+      setOcupadoId(null);
+    }
+  };
+
+  const partidasComDraftAlterado = useMemo(() => {
+    return partidasOrdenadas.filter((p) => {
+      const encerrado = p.status === 'ENCERRADO' || p.status === 'WO';
+      const cancelado = p.status === 'CANCELADO';
+      const ambosDefinidos = !isTbd(p.escolaAId) && !isTbd(p.escolaBId);
+      if (encerrado || cancelado || !ambosDefinidos) return false;
+      return getDraftValues(p).alterado;
+    });
+  }, [partidasOrdenadas, placarDrafts]);
+
+  const handleSalvarTodosDigitados = async (encerrarTodos: boolean) => {
+    if (partidasComDraftAlterado.length === 0) return;
+    try {
+      setOcupadoId('SALVAR_LOTE_PLACAR');
+      const empatesMataMata: number[] = [];
+      const itens = partidasComDraftAlterado.map((p) => {
+        cancelarDebouncePartida(p.id);
+        const draft = getDraftValues(p);
+        const precisaPenalti = encerrarTodos && p.fase !== 'GRUPOS' && !isQueimada && !usaSets && draft.a === draft.b;
+
+        if (!encerrarTodos || precisaPenalti) {
+          if (precisaPenalti && p.numeroJogo) empatesMataMata.push(p.numeroJogo);
+          return {
+            id: p.id,
+            dados: {
+              placarA: draft.a,
+              placarB: draft.b,
+              status: p.status === 'AGENDADO' ? 'AO_VIVO' : p.status,
+            },
+          };
+        }
+
+        const vencedorId =
+          draft.a > draft.b ? p.escolaAId : draft.b > draft.a ? p.escolaBId : null;
+        return {
+          id: p.id,
+          dados: {
+            placarA: draft.a,
+            placarB: draft.b,
+            status: 'ENCERRADO',
+            vencedorEscolaId: vencedorId,
+          },
+        };
+      });
+
+      const novosOtimistas: Record<string, Partial<PartidaEventoItem>> = {};
+      itens.forEach((it) => {
+        novosOtimistas[it.id] = it.dados;
+      });
+      setOtimistas((prev) => ({ ...prev, ...novosOtimistas }));
+
+      await EventosApi.atualizar('partidas_atualizar_lote', chaveamento.id, { itens });
+
+      if (encerrarTodos) {
+        const listaAtualizada = partidasOrdenadas.map((p) =>
+          novosOtimistas[p.id] ? { ...p, ...novosOtimistas[p.id] } : p
+        );
+        await aplicarAvancoAutomatico(listaAtualizada);
+      }
+
+      setPlacarDrafts((prev) => {
+        const next = { ...prev };
+        itens.forEach((it) => delete next[it.id]);
+        return next;
+      });
+
+      await onAtualizado();
+      setOtimistas((prev) => {
+        const next = { ...prev };
+        itens.forEach((it) => delete next[it.id]);
+        return next;
+      });
+
+      if (empatesMataMata.length > 0) {
+        setAvisoAvanco(
+          `${itens.length - empatesMataMata.length} jogo(s) encerrado(s). Jogo(s) ${empatesMataMata.map((n) => `J${n}`).join(', ')} ficaram empatados — informe os pênaltis para avançar.`
+        );
+      } else {
+        setAvisoAvanco(
+          encerrarTodos
+            ? `${itens.length} placar(es) salvo(s) e partida(s) encerrada(s) de uma só vez!`
+            : `${itens.length} placar(es) atualizado(s)!`
+        );
+      }
+      setTimeout(() => setAvisoAvanco(null), 5000);
+    } catch (err: any) {
+      alert(err.message || 'Erro ao salvar placares em lote');
     } finally {
       setOcupadoId(null);
     }
@@ -622,6 +828,11 @@ export function ChaveamentoInterativo({
       detalhesPlacar?: string | null;
     }
   ) => {
+    cancelarDebouncePartida(partida.id);
+    const draft = getDraftValues(partida);
+    const placarAtualA = opts?.placarFinal ? opts.placarFinal.placarA : draft.a;
+    const placarAtualB = opts?.placarFinal ? opts.placarFinal.placarB : draft.b;
+
     try {
       setOcupadoId(partida.id);
       let dados: Record<string, any>;
@@ -643,6 +854,8 @@ export function ChaveamentoInterativo({
         }
         dados = {
           status: 'ENCERRADO',
+          placarA: placarAtualA,
+          placarB: placarAtualB,
           detalhesPlacar: formatarDetalhesPenaltis(penA, penB),
           vencedorEscolaId: penA > penB ? partida.escolaAId : partida.escolaBId,
         };
@@ -661,13 +874,13 @@ export function ChaveamentoInterativo({
       } else if (opts?.vencedorForcado) {
         const vencedorId = opts.vencedorForcado === 'A' ? partida.escolaAId : partida.escolaBId;
         const placarJaReflete =
-          (opts.vencedorForcado === 'A' && partida.placarA > partida.placarB) ||
-          (opts.vencedorForcado === 'B' && partida.placarB > partida.placarA);
+          (opts.vencedorForcado === 'A' && placarAtualA > placarAtualB) ||
+          (opts.vencedorForcado === 'B' && placarAtualB > placarAtualA);
         const detalhesTrim = (opts.detalhesPlacar ?? parciaisInput[partida.id] ?? '').trim();
         dados = {
           status: 'ENCERRADO',
           ...(placarJaReflete
-            ? {}
+            ? { placarA: placarAtualA, placarB: placarAtualB }
             : {
                 placarA: opts.vencedorForcado === 'A' ? 1 : 0,
                 placarB: opts.vencedorForcado === 'B' ? 1 : 0,
@@ -677,19 +890,24 @@ export function ChaveamentoInterativo({
         };
       } else {
         const vencedorId =
-          partida.placarA > partida.placarB
+          placarAtualA > placarAtualB
             ? partida.escolaAId
-            : partida.placarB > partida.placarA
+            : placarAtualB > placarAtualA
             ? partida.escolaBId
             : null;
         const detalhesTrim = (opts?.detalhesPlacar ?? parciaisInput[partida.id] ?? '').trim();
 
         dados = {
           status: 'ENCERRADO',
+          placarA: placarAtualA,
+          placarB: placarAtualB,
           detalhesPlacar: detalhesTrim || null,
           vencedorEscolaId: vencedorId,
         };
       }
+
+      setOtimistas((prev) => ({ ...prev, [partida.id]: dados }));
+      limparDraftPartida(partida.id);
 
       await EventosApi.atualizar('partida', partida.id, dados);
 
@@ -698,7 +916,9 @@ export function ChaveamentoInterativo({
       );
       await aplicarAvancoAutomatico(listaAtualizada);
       await onAtualizado();
+      limparOtimistaPartida(partida.id);
     } catch (err: any) {
+      limparOtimistaPartida(partida.id);
       alert(err.message || 'Erro ao encerrar partida');
     } finally {
       setOcupadoId(null);
@@ -938,6 +1158,129 @@ export function ChaveamentoInterativo({
     </div>
   );
 
+  const renderInputPlacarLado = (
+    p: PartidaEventoItem,
+    lado: 'A' | 'B',
+    compact = false
+  ) => {
+    const encerrado = p.status === 'ENCERRADO' || p.status === 'WO';
+    const cancelado = p.status === 'CANCELADO';
+    const ambosDefinidos = !isTbd(p.escolaAId) && !isTbd(p.escolaBId);
+    const pen = parsePenaltis(p.detalhesPlacar);
+    const draft = getDraftValues(p);
+    const valStr = lado === 'A' ? draft.aStr : draft.bStr;
+    const valNum = lado === 'A' ? p.placarA : p.placarB;
+    const penVal = lado === 'A' ? pen?.penA : pen?.penB;
+    const deltaNeg = lado === 'A' ? [-1, 0] : [0, -1];
+    const deltaPos = lado === 'A' ? [1, 0] : [0, 1];
+
+    if (encerrado || cancelado || !ambosDefinidos) {
+      return (
+        <span className={`${compact ? 'min-w-5 text-xs' : 'min-w-7 text-sm'} text-center font-black tabular-nums text-[#0F2540]`}>
+          {valNum}
+          {pen && <span className="text-[11px] font-bold text-[#00A878] ml-0.5">({penVal})</span>}
+        </span>
+      );
+    }
+
+    return (
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={() => handlePlacar(p, deltaNeg[0], deltaNeg[1])}
+          className={`${compact ? 'w-4 h-5 text-[11px]' : 'w-5 h-6 text-xs'} rounded bg-white border border-slate-200 text-slate-500 hover:bg-slate-100 font-bold cursor-pointer`}
+          title="Diminuir 1"
+        >
+          -
+        </button>
+        <input
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          aria-label={`Placar ${lado === 'A' ? (p.escolaASigla || p.escolaANome) : (p.escolaBSigla || p.escolaBNome)}`}
+          value={valStr}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => handleEditarDraftInput(p, lado, e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              const d = getDraftValues(p);
+              const empateMataMata = p.fase !== 'GRUPOS' && !isQueimada && !usaSets && d.a === d.b;
+              if (empateMataMata) {
+                handleSalvarPlacarSemEncerrar(p);
+              } else {
+                handleEncerrar(p);
+              }
+            }
+          }}
+          className={`${compact ? 'w-8 h-6 text-xs' : 'w-10 h-7 text-sm'} text-center font-black tabular-nums rounded-md border transition-colors focus:outline-none focus:ring-2 focus:ring-[#00A878]/40 focus:border-[#00A878] ${
+            draft.alterado
+              ? 'border-[#00A878] bg-emerald-50 text-[#087A5B]'
+              : 'border-slate-200 bg-white text-[#0F2540]'
+          }`}
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={() => handlePlacar(p, deltaPos[0], deltaPos[1])}
+          className={`${compact ? 'w-4 h-5 text-[11px]' : 'w-5 h-6 text-xs'} rounded bg-white border border-slate-200 text-slate-500 hover:bg-slate-100 font-bold cursor-pointer`}
+          title="Somar 1"
+        >
+          +
+        </button>
+      </div>
+    );
+  };
+
+  const renderBarraSalvarLote = () => {
+    if (partidasComDraftAlterado.length === 0) return null;
+    const salvandoLote = ocupadoId === 'SALVAR_LOTE_PLACAR';
+    return (
+      <div className="sticky top-2 z-20 rounded-xl bg-[#0F2540] text-white px-4 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2.5 border border-emerald-400/30">
+        <div className="flex items-center gap-2 text-xs">
+          <span className="px-2 py-0.5 rounded-full bg-[#00A878] text-white font-black tabular-nums">
+            {partidasComDraftAlterado.length}
+          </span>
+          <span className="font-semibold">
+            {partidasComDraftAlterado.length === 1
+              ? 'placar digitado aguardando confirmação'
+              : 'placares digitados aguardando confirmação'}
+          </span>
+          <span className="hidden md:inline text-[11px] text-slate-300">
+            (Dica: use Tab para ir ao próximo campo e Enter para encerrar na hora)
+          </span>
+        </div>
+        <div className="flex items-center gap-2 ml-auto">
+          <button
+            type="button"
+            disabled={salvandoLote}
+            onClick={() => setPlacarDrafts({})}
+            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Descartar
+          </button>
+          <button
+            type="button"
+            disabled={salvandoLote}
+            onClick={() => handleSalvarTodosDigitados(false)}
+            className="px-3 py-1.5 rounded-lg bg-white text-[#0F2540] hover:bg-slate-100 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            {salvandoLote ? 'Salvando...' : 'Salvar Placares'}
+          </button>
+          <button
+            type="button"
+            disabled={salvandoLote}
+            onClick={() => handleSalvarTodosDigitados(true)}
+            className="px-3.5 py-1.5 rounded-lg bg-[#00A878] hover:bg-[#087A5B] text-white text-xs font-black cursor-pointer disabled:opacity-50"
+          >
+            {salvandoLote ? 'Salvando...' : `Salvar e Encerrar (${partidasComDraftAlterado.length})`}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   // Card de confronto do Chaveamento (Aba 3)
   const renderCardChaveamento = (p: PartidaEventoItem, isFinal = false, mostrarBadgeBye = false) => {
     const encerrado = p.status === 'ENCERRADO' || p.status === 'WO';
@@ -946,6 +1289,7 @@ export function ChaveamentoInterativo({
     const tbdB = isTbd(p.escolaBId);
     const ambosDefinidos = !tbdA && !tbdB;
     const pen = parsePenaltis(p.detalhesPlacar);
+    const draft = getDraftValues(p);
 
     const venceuA =
       encerrado &&
@@ -1103,22 +1447,7 @@ export function ChaveamentoInterativo({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  {!encerrado && ambosDefinidos && (
-                    <button type="button" disabled={busy} onClick={() => handlePlacar(p, -1, 0)} className="w-5 h-5 rounded bg-white border border-slate-200 text-slate-500 hover:bg-slate-100 text-xs font-bold">
-                      -
-                    </button>
-                  )}
-                  <span className="min-w-6 text-center text-sm font-black tabular-nums text-[#0F2540]">
-                    {p.placarA}
-                    {pen && <span className="text-[11px] font-bold text-[#00A878] ml-0.5">({pen.penA})</span>}
-                  </span>
-                  {!encerrado && ambosDefinidos && (
-                    <button type="button" disabled={busy} onClick={() => handlePlacar(p, 1, 0)} className="w-5 h-5 rounded bg-white border border-slate-200 text-slate-500 hover:bg-slate-100 text-xs font-bold">
-                      +
-                    </button>
-                  )}
-                </div>
+                {renderInputPlacarLado(p, 'A', true)}
               </>
             )}
           </div>
@@ -1192,22 +1521,7 @@ export function ChaveamentoInterativo({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  {!encerrado && ambosDefinidos && (
-                    <button type="button" disabled={busy} onClick={() => handlePlacar(p, 0, -1)} className="w-5 h-5 rounded bg-white border border-slate-200 text-slate-500 hover:bg-slate-100 text-xs font-bold">
-                      -
-                    </button>
-                  )}
-                  <span className="min-w-6 text-center text-sm font-black tabular-nums text-[#0F2540]">
-                    {p.placarB}
-                    {pen && <span className="text-[11px] font-bold text-[#00A878] ml-0.5">({pen.penB})</span>}
-                  </span>
-                  {!encerrado && ambosDefinidos && (
-                    <button type="button" disabled={busy} onClick={() => handlePlacar(p, 0, 1)} className="w-5 h-5 rounded bg-white border border-slate-200 text-slate-500 hover:bg-slate-100 text-xs font-bold">
-                      +
-                    </button>
-                  )}
-                </div>
+                {renderInputPlacarLado(p, 'B', true)}
               </>
             )}
           </div>
@@ -1224,7 +1538,7 @@ export function ChaveamentoInterativo({
         {!encerrado && ambosDefinidos && (
           <div className="pt-1 space-y-2">
             {isQueimada ? (
-              p.placarA !== p.placarB ? (
+              draft.a !== draft.b ? (
                 <button
                   type="button"
                   disabled={busy}
@@ -1233,8 +1547,8 @@ export function ChaveamentoInterativo({
                 >
                   <span>
                     {isFinal
-                      ? `Confirmar Campeão (${p.placarA > p.placarB ? p.escolaASigla : p.escolaBSigla})`
-                      : `Avançar ${p.placarA > p.placarB ? p.escolaASigla : p.escolaBSigla}`}
+                      ? `Confirmar Campeão (${draft.a > draft.b ? p.escolaASigla : p.escolaBSigla})`
+                      : `Avançar ${draft.a > draft.b ? p.escolaASigla : p.escolaBSigla}`}
                   </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
@@ -1319,33 +1633,56 @@ export function ChaveamentoInterativo({
                     </button>
                   ))}
                 </div>
-                {p.placarA !== p.placarB && (
+                {draft.a !== draft.b && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => handleEncerrar(p)}
                     className="w-full py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#087A5B] text-[11px] font-bold cursor-pointer"
                   >
-                    Confirmar {p.placarA}×{p.placarB} →
+                    Confirmar {draft.a}×{draft.b} →
                   </button>
                 )}
               </div>
-            ) : p.placarA !== p.placarB ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleEncerrar(p)}
-                className="w-full py-1.5 rounded-lg bg-[#00A878] hover:bg-[#087A5B] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                <span>
-                  {isFinal
-                    ? `Confirmar Campeão (${p.placarA > p.placarB ? p.escolaASigla : p.escolaBSigla})`
-                    : `Avançar ${p.placarA > p.placarB ? p.escolaASigla : p.escolaBSigla}`}
-                </span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+            ) : draft.a !== draft.b ? (
+              <div className="flex items-center gap-1.5">
+                {draft.alterado && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleSalvarPlacarSemEncerrar(p)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0F2540] text-[11px] font-bold cursor-pointer shrink-0"
+                    title="Salvar placar mantendo o jogo em andamento"
+                  >
+                    Salvar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleEncerrar(p)}
+                  className="flex-1 py-1.5 rounded-lg bg-[#00A878] hover:bg-[#087A5B] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  <span>
+                    {isFinal
+                      ? `Confirmar Campeão (${draft.a > draft.b ? p.escolaASigla : p.escolaBSigla})`
+                      : `Avançar ${draft.a > draft.b ? p.escolaASigla : p.escolaBSigla}`}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             ) : (
               <div className="p-2.5 rounded-lg bg-[#F4F6F8] border border-slate-200/80 space-y-2">
+                {draft.alterado && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleSalvarPlacarSemEncerrar(p)}
+                    className="w-full py-1 rounded-md bg-white border border-slate-200 hover:bg-slate-50 text-[#0F2540] text-[11px] font-bold cursor-pointer"
+                  >
+                    Salvar {draft.a}×{draft.b} (Ao Vivo)
+                  </button>
+                )}
                 <p className="text-[11px] font-semibold text-[#0F2540] text-center">
                   Empate — placar dos pênaltis
                 </p>
@@ -1384,7 +1721,7 @@ export function ChaveamentoInterativo({
                   }
                   className="w-full py-1.5 rounded-lg bg-[#0F2540] hover:bg-[#17355A] text-white text-[11px] font-bold disabled:opacity-40 cursor-pointer"
                 >
-                  Confirmar {p.placarA} ({penVals.a || '0'}) × {p.placarB} ({penVals.b || '0'}) →
+                  Confirmar {draft.a} ({penVals.a || '0'}) × {draft.b} ({penVals.b || '0'}) →
                 </button>
               </div>
             )}
@@ -1803,6 +2140,9 @@ export function ChaveamentoInterativo({
             )}
           </div>
 
+          {/* Barra de salvamento rápido em lote */}
+          {renderBarraSalvarLote()}
+
           {/* Lista de confrontos em linhas flutuantes sobre superfície cinza clara */}
           {partidasAgrupadasPorBloco.length === 0 ? (
             <div className="rounded-xl bg-[#F4F6F8] py-10 text-center text-xs text-slate-500">
@@ -1826,6 +2166,8 @@ export function ChaveamentoInterativo({
                       const busy = ocupadoId === p.id;
                       const st = STATUS_META[p.status] || STATUS_META.AGENDADO;
                       const pen = parsePenaltis(p.detalhesPlacar);
+                      const penVals = penaltisInput[p.id] || { a: '', b: '' };
+                      const draft = getDraftValues(p);
                       const ambosDefinidos = !isTbd(p.escolaAId) && !isTbd(p.escolaBId);
                       const venceuA = encerrado && (p.vencedorEscolaId === p.escolaAId || (!p.vencedorEscolaId && p.placarA > p.placarB));
                       const venceuB = encerrado && (p.vencedorEscolaId === p.escolaBId || (!p.vencedorEscolaId && p.placarB > p.placarA));
@@ -1912,36 +2254,10 @@ export function ChaveamentoInterativo({
                             </div>
 
                             {/* Placar */}
-                            <div className="flex items-center gap-1.5 bg-[#F4F6F8] px-2.5 py-1 rounded-lg border border-slate-200/80 shrink-0">
-                              {!encerrado && !cancelado && ambosDefinidos && (
-                                <button type="button" disabled={busy} onClick={() => handlePlacar(p, -1, 0)} className="w-5 h-5 rounded hover:bg-white text-slate-500 font-bold text-xs">
-                                  -
-                                </button>
-                              )}
-                              <span className="min-w-6 text-center text-sm font-black tabular-nums text-[#0F2540]">
-                                {p.placarA}
-                                {pen && <span className="text-[11px] text-[#00A878] ml-0.5">({pen.penA})</span>}
-                              </span>
-                              {!encerrado && !cancelado && ambosDefinidos && (
-                                <button type="button" disabled={busy} onClick={() => handlePlacar(p, 1, 0)} className="w-5 h-5 rounded hover:bg-white text-slate-500 font-bold text-xs">
-                                  +
-                                </button>
-                              )}
+                            <div className="flex items-center gap-1.5 bg-[#F4F6F8] px-2 py-1 rounded-lg border border-slate-200/80 shrink-0">
+                              {renderInputPlacarLado(p, 'A')}
                               <span className="text-slate-300 font-normal px-0.5">×</span>
-                              {!encerrado && !cancelado && ambosDefinidos && (
-                                <button type="button" disabled={busy} onClick={() => handlePlacar(p, 0, -1)} className="w-5 h-5 rounded hover:bg-white text-slate-500 font-bold text-xs">
-                                  -
-                                </button>
-                              )}
-                              <span className="min-w-6 text-center text-sm font-black tabular-nums text-[#0F2540]">
-                                {p.placarB}
-                                {pen && <span className="text-[11px] text-[#00A878] ml-0.5">({pen.penB})</span>}
-                              </span>
-                              {!encerrado && !cancelado && ambosDefinidos && (
-                                <button type="button" disabled={busy} onClick={() => handlePlacar(p, 0, 1)} className="w-5 h-5 rounded hover:bg-white text-slate-500 font-bold text-xs">
-                                  +
-                                </button>
-                              )}
+                              {renderInputPlacarLado(p, 'B')}
                             </div>
 
                             <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -1967,7 +2283,18 @@ export function ChaveamentoInterativo({
 
                             {!encerrado ? (
                               <div className="flex items-center gap-1 flex-wrap justify-end">
-                                {ambosDefinidos && !cancelado && isQueimada && p.placarA === p.placarB ? (
+                                {ambosDefinidos && !cancelado && draft.alterado && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleSalvarPlacarSemEncerrar(p)}
+                                    className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[#0F2540] text-[11px] font-bold cursor-pointer"
+                                    title="Salvar placar mantendo a partida em andamento"
+                                  >
+                                    Salvar
+                                  </button>
+                                )}
+                                {ambosDefinidos && !cancelado && isQueimada && draft.a === draft.b ? (
                                   <>
                                     <button
                                       type="button"
@@ -2017,6 +2344,45 @@ export function ChaveamentoInterativo({
                                       </button>
                                     ))}
                                   </>
+                                ) : ambosDefinidos && !cancelado && p.fase !== 'GRUPOS' && draft.a === draft.b ? (
+                                  <div className="flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded-md border border-slate-200">
+                                    <span className="text-[10px] font-bold text-slate-500">Pên:</span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={30}
+                                      placeholder="0"
+                                      value={penVals.a}
+                                      onChange={(e) =>
+                                        setPenaltisInput((prev) => ({ ...prev, [p.id]: { ...penVals, a: e.target.value } }))
+                                      }
+                                      className="w-9 py-0.5 rounded border border-slate-300 bg-white text-center text-[11px] font-bold tabular-nums text-[#0F2540]"
+                                    />
+                                    <span className="text-[10px] text-slate-400">×</span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={30}
+                                      placeholder="0"
+                                      value={penVals.b}
+                                      onChange={(e) =>
+                                        setPenaltisInput((prev) => ({ ...prev, [p.id]: { ...penVals, b: e.target.value } }))
+                                      }
+                                      className="w-9 py-0.5 rounded border border-slate-300 bg-white text-center text-[11px] font-bold tabular-nums text-[#0F2540]"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={busy || penVals.a === '' || penVals.b === ''}
+                                      onClick={() =>
+                                        handleEncerrar(p, {
+                                          penaltis: { penA: Number(penVals.a), penB: Number(penVals.b) },
+                                        })
+                                      }
+                                      className="px-2 py-0.5 rounded bg-[#0F2540] hover:bg-[#17355A] text-white text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+                                    >
+                                      OK
+                                    </button>
+                                  </div>
                                 ) : ambosDefinidos && !cancelado ? (
                                   <button
                                     type="button"
@@ -2024,7 +2390,7 @@ export function ChaveamentoInterativo({
                                     onClick={() => handleEncerrar(p)}
                                     className="px-2.5 py-1 rounded-md bg-[#00A878] hover:bg-[#087A5B] text-white text-[11px] font-bold cursor-pointer"
                                   >
-                                    Encerrar
+                                    {draft.alterado ? 'Salvar e Encerrar' : 'Encerrar'}
                                   </button>
                                 ) : null}
                                 <select
@@ -2068,6 +2434,7 @@ export function ChaveamentoInterativo({
       {/* ================================================================ */}
       {abaAtiva === 'CLASSIFICACAO' && (
         <div className="space-y-6">
+          {renderBarraSalvarLote()}
           {classificacoes.length === 0 ? (
             <div className="rounded-xl bg-[#F4F6F8] py-12 text-center space-y-2">
               <p className="text-sm font-bold text-[#0F2540]">Competição em formato eliminatório direto</p>
@@ -2252,6 +2619,7 @@ export function ChaveamentoInterativo({
                         {jogosDoGrupo.map((p) => {
                           const encerrado = p.status === 'ENCERRADO' || p.status === 'WO';
                           const busy = ocupadoId === p.id;
+                          const draft = getDraftValues(p);
                           return (
                             <div
                               key={p.id}
@@ -2263,43 +2631,36 @@ export function ChaveamentoInterativo({
                                   {p.escolaASigla || p.escolaANome}
                                 </span>
                                 <div className="flex items-center gap-1 bg-[#F4F6F8] px-1.5 py-0.5 rounded-md border border-slate-200/80 shrink-0">
-                                  {!encerrado && (
-                                    <button type="button" disabled={busy} onClick={() => handlePlacar(p, -1, 0)} className="w-4 h-4 rounded hover:bg-white text-slate-500 font-bold">
-                                      -
-                                    </button>
-                                  )}
-                                  <span className="w-4 text-center font-black tabular-nums text-[#0F2540]">{p.placarA}</span>
-                                  {!encerrado && (
-                                    <button type="button" disabled={busy} onClick={() => handlePlacar(p, 1, 0)} className="w-4 h-4 rounded hover:bg-white text-slate-500 font-bold">
-                                      +
-                                    </button>
-                                  )}
+                                  {renderInputPlacarLado(p, 'A', true)}
                                   <span className="text-slate-300">×</span>
-                                  {!encerrado && (
-                                    <button type="button" disabled={busy} onClick={() => handlePlacar(p, 0, -1)} className="w-4 h-4 rounded hover:bg-white text-slate-500 font-bold">
-                                      -
-                                    </button>
-                                  )}
-                                  <span className="w-4 text-center font-black tabular-nums text-[#0F2540]">{p.placarB}</span>
-                                  {!encerrado && (
-                                    <button type="button" disabled={busy} onClick={() => handlePlacar(p, 0, 1)} className="w-4 h-4 rounded hover:bg-white text-slate-500 font-bold">
-                                      +
-                                    </button>
-                                  )}
+                                  {renderInputPlacarLado(p, 'B', true)}
                                 </div>
                                 <span className="font-semibold text-[#0F2540] truncate flex-1">
                                   {p.escolaBSigla || p.escolaBNome}
                                 </span>
                               </div>
                               {!encerrado ? (
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleEncerrar(p)}
-                                  className="px-2 py-1 rounded-md bg-[#00A878] hover:bg-[#087A5B] text-white text-[10px] font-bold shrink-0 cursor-pointer"
-                                >
-                                  OK
-                                </button>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {draft.alterado && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleSalvarPlacarSemEncerrar(p)}
+                                      className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[#0F2540] text-[10px] font-bold cursor-pointer"
+                                      title="Salvar placar sem encerrar"
+                                    >
+                                      Salvar
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleEncerrar(p)}
+                                    className="px-2 py-1 rounded-md bg-[#00A878] hover:bg-[#087A5B] text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    OK
+                                  </button>
+                                </div>
                               ) : (
                                 <button
                                   type="button"
@@ -2328,7 +2689,8 @@ export function ChaveamentoInterativo({
       {/* ABA 3: CHAVEAMENTO E FASES FINAIS (COM CONECTORES VISUAIS)       */}
       {/* ================================================================ */}
       {abaAtiva === 'CHAVEAMENTO' && (
-        <div>
+        <div className="space-y-4">
+          {renderBarraSalvarLote()}
           {fasesMataMata.length === 0 ? (
             <div className="rounded-xl bg-[#F4F6F8] py-12 text-center space-y-2">
               <p className="text-sm font-bold text-[#0F2540]">Competição em Pontos Corridos</p>

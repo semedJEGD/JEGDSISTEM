@@ -10,13 +10,15 @@ interface AtletaCardProps {
   onGerarCracha: (atleta: Atleta) => void;
   onEditar: (atleta: Atleta) => void;
   onExcluir: (id: string, nome: string) => void;
+  somenteLeitura?: boolean;
 }
 
 export function AtletaCard({
   atleta,
   onGerarCracha,
   onEditar,
-  onExcluir
+  onExcluir,
+  somenteLeitura = false,
 }: AtletaCardProps) {
   const isSemDoc = atleta.semDocumento || atleta.documentoTipo === 'SEM_DOCUMENTO';
 
@@ -114,20 +116,24 @@ export function AtletaCard({
           >
             <Printer className="w-3.5 h-3.5" />
           </button>
-          <button
-            onClick={() => onEditar(atleta)}
-            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
-            title="Editar Aluno e Modalidades"
-          >
-            <Edit2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => onExcluir(atleta.id, atleta.nomeCompleto)}
-            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 transition-colors"
-            title="Excluir Aluno"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+          {!somenteLeitura && (
+            <>
+              <button
+                onClick={() => onEditar(atleta)}
+                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
+                title="Editar Aluno e Modalidades"
+              >
+                <Edit2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => onExcluir(atleta.id, atleta.nomeCompleto)}
+                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 transition-colors"
+                title="Excluir Aluno"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>
