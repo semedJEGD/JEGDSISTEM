@@ -1583,6 +1583,8 @@ export function PainelChaveamentoOficial({
                       chaveamento={ch}
                       partidas={partidasDoChav}
                       escolas={escolas}
+                      atletas={atletas}
+                      inscricoes={inscricoes}
                       artilharia={artilharia}
                       onAtualizado={onAtualizado}
                     />

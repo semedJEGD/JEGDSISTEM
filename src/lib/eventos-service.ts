@@ -282,6 +282,110 @@ export function calcularQuadroMedalhas(medalhas: MedalhaEventoItem[]): LinhaQuad
   });
 }
 
+const ORDEM_CATEGORIAS_EVENTOS: Record<string, number> = {
+  PRE_MIRIM: 1,
+  MIRIM: 2,
+  INFANTIL: 3,
+  INFANTO: 4,
+  JUNIOR: 5,
+};
+
+const CATEGORIA_NOME_BONITO: Record<string, string> = {
+  PRE_MIRIM: 'Pré-Mirim',
+  MIRIM: 'Mirim',
+  INFANTIL: 'Infantil',
+  INFANTO: 'Infanto',
+  JUNIOR: 'Júnior',
+};
+
+/**
+ * Consolida registros eventuais duplicados de um mesmo atleta na mesma modalidade/categoria/naipe.
+ */
+export function consolidarArtilhariaLista(artilharia: ArtilhariaEventoItem[]): ArtilhariaEventoItem[] {
+  const mapa = new Map<string, ArtilhariaEventoItem>();
+
+  for (const item of artilharia) {
+    const modNorm = (item.modalidadeCodigo || item.modalidadeNome || '').toLowerCase().replace(/-/g, '_');
+    const atletaChave = item.atletaId
+      ? `id:${item.atletaId}`
+      : `nome:${item.escolaId}:${(item.atletaNome || '').trim().toLowerCase()}`;
+    const key = `${modNorm}__${item.categoria || ''}__${item.sexo || ''}__${atletaChave}`;
+    const atual = mapa.get(key);
+    if (!atual) {
+      mapa.set(key, { ...item, modalidadeCodigo: modNorm || item.modalidadeCodigo });
+    } else {
+      mapa.set(key, {
+        ...atual,
+        gols: (atual.gols || 0) + (item.gols || 0),
+        fotoUrl: atual.fotoUrl || item.fotoUrl,
+      });
+    }
+  }
+
+  return Array.from(mapa.values());
+}
+
+/**
+ * Agrupa o ranking de artilharia do Futsal por Categoria e Naipe, ordenado do maior goleador para o menor.
+ */
+export function agruparArtilhariaFutsalPorCategoria(artilharia: ArtilhariaEventoItem[]): {
+  chave: string;
+  categoria: string;
+  categoriaLabel: string;
+  sexo: string;
+  sexoLabel: string;
+  ranking: ArtilhariaEventoItem[];
+}[] {
+  const apenasFutsal = consolidarArtilhariaLista(artilharia).filter((a) => {
+    const mod = (a.modalidadeCodigo || a.modalidadeNome || '').toLowerCase().replace(/-/g, '_');
+    return mod === 'futsal' || (a.modalidadeNome || '').toLowerCase().includes('futsal');
+  });
+
+  const mapa = new Map<
+    string,
+    {
+      chave: string;
+      categoria: string;
+      categoriaLabel: string;
+      sexo: string;
+      sexoLabel: string;
+      ranking: ArtilhariaEventoItem[];
+    }
+  >();
+
+  for (const a of apenasFutsal) {
+    const cat = (a.categoria || 'INFANTIL').toUpperCase();
+    const sx = (a.sexo || 'MASCULINO').toUpperCase();
+    const chave = `${cat}__${sx}`;
+    if (!mapa.has(chave)) {
+      mapa.set(chave, {
+        chave,
+        categoria: cat,
+        categoriaLabel: CATEGORIA_NOME_BONITO[cat] || cat,
+        sexo: sx,
+        sexoLabel: sx === 'FEMININO' ? 'Feminino' : 'Masculino',
+        ranking: [],
+      });
+    }
+    mapa.get(chave)!.ranking.push(a);
+  }
+
+  return Array.from(mapa.values())
+    .map((g) => ({
+      ...g,
+      ranking: [...g.ranking].sort((a, b) => {
+        if (b.gols !== a.gols) return b.gols - a.gols;
+        return a.atletaNome.localeCompare(b.atletaNome, 'pt-BR');
+      }),
+    }))
+    .sort((a, b) => {
+      const ordA = ORDEM_CATEGORIAS_EVENTOS[a.categoria] ?? 99;
+      const ordB = ORDEM_CATEGORIAS_EVENTOS[b.categoria] ?? 99;
+      if (ordA !== ordB) return ordA - ordB;
+      return a.sexo.localeCompare(b.sexo, 'pt-BR');
+    });
+}
+
 /**
  * Agrupa o ranking de artilharia (gols/pontos) por modalidade, ordenado do maior goleador para o menor.
  */
@@ -290,9 +394,10 @@ export function agruparArtilhariaPorModalidade(artilharia: ArtilhariaEventoItem[
   modalidadeNome: string;
   ranking: ArtilhariaEventoItem[];
 }[] {
+  const consolidada = consolidarArtilhariaLista(artilharia);
   const mapa = new Map<string, { modalidadeCodigo: string; modalidadeNome: string; ranking: ArtilhariaEventoItem[] }>();
 
-  artilharia.forEach((a) => {
+  consolidada.forEach((a) => {
     const key = a.modalidadeCodigo || a.modalidadeNome;
     if (!mapa.has(key)) {
       mapa.set(key, {

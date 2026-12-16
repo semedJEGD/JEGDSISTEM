@@ -387,24 +387,139 @@ export async function POST(request: Request) {
         });
         break;
 
-      case 'artilharia':
-        result = await prisma.artilhariaEvento.create({
-          data: {
-            municipioId: dados.municipioId || null,
-            atletaId: dados.atletaId || null,
-            atletaNome: dados.atletaNome,
-            fotoUrl: dados.fotoUrl || null,
-            escolaId: dados.escolaId,
-            escolaNome: dados.escolaNome,
-            escolaSigla: dados.escolaSigla || null,
-            modalidadeCodigo: dados.modalidadeCodigo,
-            modalidadeNome: dados.modalidadeNome,
-            categoria: dados.categoria || 'INFANTIL',
-            sexo: dados.sexo || 'MASCULINO',
-            gols: Number(dados.gols || 1),
+      case 'artilharia': {
+        const modCod = String(dados.modalidadeCodigo || 'futsal').toLowerCase().replace(/-/g, '_');
+        const atletaNome = String(dados.atletaNome || '').trim();
+        const categoria = String(dados.categoria || 'INFANTIL');
+        const sexo = String(dados.sexo || 'MASCULINO');
+        const golsDelta = Math.max(0, Number(dados.gols ?? 1));
+        const modo = dados.modo === 'DEFINIR' ? 'DEFINIR' : 'SOMA';
+        const munId = dados.municipioId || null;
+
+        const existente = await prisma.artilhariaEvento.findFirst({
+          where: {
+            municipioId: munId,
+            modalidadeCodigo: modCod,
+            categoria,
+            sexo,
+            ...(dados.atletaId
+              ? {
+                  OR: [
+                    { atletaId: dados.atletaId },
+                    {
+                      escolaId: dados.escolaId,
+                      atletaNome: { equals: atletaNome, mode: 'insensitive' },
+                    },
+                  ],
+                }
+              : {
+                  escolaId: dados.escolaId,
+                  atletaNome: { equals: atletaNome, mode: 'insensitive' },
+                }),
           },
         });
+
+        if (existente) {
+          result = await prisma.artilhariaEvento.update({
+            where: { id: existente.id },
+            data: {
+              gols: modo === 'DEFINIR' ? golsDelta : existente.gols + golsDelta,
+              atletaId: dados.atletaId || existente.atletaId || null,
+              fotoUrl: dados.fotoUrl || existente.fotoUrl || null,
+              escolaSigla: dados.escolaSigla || existente.escolaSigla || null,
+            },
+          });
+        } else {
+          result = await prisma.artilhariaEvento.create({
+            data: {
+              municipioId: munId,
+              atletaId: dados.atletaId || null,
+              atletaNome,
+              fotoUrl: dados.fotoUrl || null,
+              escolaId: dados.escolaId,
+              escolaNome: dados.escolaNome,
+              escolaSigla: dados.escolaSigla || null,
+              modalidadeCodigo: modCod,
+              modalidadeNome: dados.modalidadeNome || 'Futsal',
+              categoria,
+              sexo,
+              gols: golsDelta,
+            },
+          });
+        }
         break;
+      }
+
+      case 'artilharia_lote': {
+        const itensRaw: any[] = Array.isArray(dados.itens) ? dados.itens : [];
+        const munId = dados.municipioId || null;
+        const resultados = [];
+        for (const item of itensRaw) {
+          const golsDelta = Math.max(0, Number(item.gols ?? 0));
+          if (golsDelta <= 0 && item.modo !== 'DEFINIR') continue;
+          const modCod = String(item.modalidadeCodigo || 'futsal').toLowerCase().replace(/-/g, '_');
+          const atletaNome = String(item.atletaNome || '').trim();
+          const categoria = String(item.categoria || 'INFANTIL');
+          const sexo = String(item.sexo || 'MASCULINO');
+          if (!item.escolaId || !atletaNome) continue;
+
+          const existente = await prisma.artilhariaEvento.findFirst({
+            where: {
+              municipioId: item.municipioId ?? munId,
+              modalidadeCodigo: modCod,
+              categoria,
+              sexo,
+              ...(item.atletaId
+                ? {
+                    OR: [
+                      { atletaId: item.atletaId },
+                      {
+                        escolaId: item.escolaId,
+                        atletaNome: { equals: atletaNome, mode: 'insensitive' },
+                      },
+                    ],
+                  }
+                : {
+                    escolaId: item.escolaId,
+                    atletaNome: { equals: atletaNome, mode: 'insensitive' },
+                  }),
+            },
+          });
+
+          if (existente) {
+            const updated = await prisma.artilhariaEvento.update({
+              where: { id: existente.id },
+              data: {
+                gols: item.modo === 'DEFINIR' ? golsDelta : existente.gols + golsDelta,
+                atletaId: item.atletaId || existente.atletaId || null,
+                fotoUrl: item.fotoUrl || existente.fotoUrl || null,
+                escolaSigla: item.escolaSigla || existente.escolaSigla || null,
+              },
+            });
+            resultados.push(updated);
+          } else if (golsDelta > 0) {
+            const created = await prisma.artilhariaEvento.create({
+              data: {
+                municipioId: item.municipioId ?? munId,
+                atletaId: item.atletaId || null,
+                atletaNome,
+                fotoUrl: item.fotoUrl || null,
+                escolaId: item.escolaId,
+                escolaNome: item.escolaNome,
+                escolaSigla: item.escolaSigla || null,
+                modalidadeCodigo: modCod,
+                modalidadeNome: item.modalidadeNome || 'Futsal',
+                categoria,
+                sexo,
+                gols: golsDelta,
+              },
+            });
+            resultados.push(created);
+          }
+        }
+        result = resultados;
+        break;
+      }
 
       case 'medalha':
         result = await prisma.medalhaEvento.create({
@@ -548,6 +663,18 @@ export async function PATCH(request: Request) {
       case 'artilharia':
         result = await prisma.artilhariaEvento.update({ where: { id }, data: dados });
         break;
+      case 'artilharia_atualizar_lote': {
+        const itens: { id: string; gols: number }[] = Array.isArray(dados.itens) ? dados.itens : [];
+        result = await Promise.all(
+          itens.map((item) =>
+            prisma.artilhariaEvento.update({
+              where: { id: item.id },
+              data: { gols: Math.max(0, Number(item.gols || 0)) },
+            })
+          )
+        );
+        break;
+      }
       case 'medalha': {
         const medalhaAntes = await prisma.medalhaEvento.findUnique({ where: { id } });
         const updateData: Record<string, any> = { ...dados };

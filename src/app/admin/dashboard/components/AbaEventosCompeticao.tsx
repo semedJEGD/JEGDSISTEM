@@ -21,8 +21,10 @@ import {
   Clock,
   MapPin,
   GitBranch,
+  Search,
 } from 'lucide-react';
 import { Atleta, Escola, InscricaoEquipe, ModalidadeConfig } from '@/types/jegd';
+import { JegdsRulesService } from '@/services/jegds-rules';
 import { PainelChaveamentoOficial } from './PainelChaveamentoOficial';
 import { LancadorPodioJornalistico } from './LancadorPodioJornalistico';
 import { CerimoniaPremiacaoPainel } from './CerimoniaPremiacaoPainel';
@@ -38,7 +40,7 @@ import {
   FASES_LABEL,
   CRONOGRAMA_PADRAO_JEGDS,
   calcularQuadroMedalhas,
-  agruparArtilhariaPorModalidade,
+  agruparArtilhariaFutsalPorCategoria,
   formatarDataBR,
 } from '@/lib/eventos-service';
 import {
@@ -116,14 +118,19 @@ export function AbaEventosCompeticao({
   const [jogoEscolaAId, setJogoEscolaAId] = useState('');
   const [jogoEscolaBId, setJogoEscolaBId] = useState('');
 
-  // ---- Estado Form: Artilharia ----
-  const [artModCodigo, setArtModCodigo] = useState('futsal');
+  // ---- Estado Form & Tabela Rápida: Artilharia (Foco Futsal) ----
   const [artCat, setArtCat] = useState('INFANTIL');
   const [artSexo, setArtSexo] = useState('MASCULINO');
+  const [artCatFiltro, setArtCatFiltro] = useState<string>('TODAS');
+  const [artSexoFiltro, setArtSexoFiltro] = useState<string>('TODOS');
+  const [artBuscaRapida, setArtBuscaRapida] = useState('');
   const [artEscolaId, setArtEscolaId] = useState('');
-  const [artAtletaId, setArtAtletaId] = useState('');
   const [artAtletaNomeLivre, setArtAtletaNomeLivre] = useState('');
   const [artGols, setArtGols] = useState(1);
+  const [artMostrarAvulso, setArtMostrarAvulso] = useState(false);
+  const [artGolsDrafts, setArtGolsDrafts] = useState<Record<string, string>>({});
+  const [salvandoArtId, setSalvandoArtId] = useState<string | null>(null);
+  const artTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   // ---- Estado Form: Medalha & Aviso ----
   const [medEscolaId, setMedEscolaId] = useState('');
@@ -169,8 +176,10 @@ export function AbaEventosCompeticao({
 
   useEffect(() => {
     const timers = placarTimersRef.current;
+    const artTimers = artTimersRef.current;
     return () => {
       Object.values(timers).forEach(clearTimeout);
+      Object.values(artTimers).forEach(clearTimeout);
     };
   }, []);
 
@@ -179,15 +188,87 @@ export function AbaEventosCompeticao({
     [escolas]
   );
 
-  const atletasDaEscolaArtilharia = useMemo(() => {
-    if (!artEscolaId) return [];
-    return atletas
-      .filter((a) => a.escolaId === artEscolaId)
-      .sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-BR'));
-  }, [atletas, artEscolaId]);
+  const escolaPorIdMap = useMemo(() => new Map(escolas.map((e) => [e.id, e])), [escolas]);
+
+  const inscritosFutsalIds = useMemo(() => {
+    const set = new Set<string>();
+    inscricoes.forEach((i) => {
+      if (normalizarCodigoModalidade(i.modalidadeCodigo) !== 'futsal') return;
+      (i.atletaIds || []).forEach((id) => set.add(id));
+    });
+    atletas.forEach((a) => {
+      if (a.modalidadesInscritas?.some((m) => normalizarCodigoModalidade(m.modalidadeCodigo) === 'futsal')) {
+        set.add(a.id);
+      }
+    });
+    return set;
+  }, [inscricoes, atletas]);
+
+  const candidatosFutsalRapido = useMemo(() => {
+    const termo = artBuscaRapida.trim().toLowerCase();
+    const temFiltroAtivo = Boolean(termo || artEscolaId || artCatFiltro !== 'TODAS' || artSexoFiltro !== 'TODOS');
+    if (!temFiltroAtivo) return [];
+
+    const filtrar = (apenasFutsal: boolean) =>
+      atletas
+        .filter((a) => {
+          if (apenasFutsal && inscritosFutsalIds.size > 0 && !inscritosFutsalIds.has(a.id)) return false;
+          if (artEscolaId && a.escolaId !== artEscolaId) return false;
+          const catAtl = JegdsRulesService.obterCategoriaAtleta(a) || a.categoriaCalculada || '';
+          if (artCatFiltro !== 'TODAS' && catAtl !== artCatFiltro) return false;
+          if (artSexoFiltro !== 'TODOS' && a.sexo !== artSexoFiltro) return false;
+          if (termo) {
+            const esc = escolaPorIdMap.get(a.escolaId);
+            const alvo = `${a.nomeCompleto} ${esc?.nome || ''} ${esc?.sigla || ''}`.toLowerCase();
+            if (!alvo.includes(termo)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-BR'))
+        .slice(0, 12);
+
+    const futsalMatch = filtrar(true);
+    return futsalMatch.length > 0 ? futsalMatch : filtrar(false);
+  }, [atletas, inscritosFutsalIds, artEscolaId, artCatFiltro, artSexoFiltro, artBuscaRapida, escolaPorIdMap]);
 
   const quadroMedalhas = useMemo(() => calcularQuadroMedalhas(bundle.medalhas), [bundle.medalhas]);
-  const artilhariaAgrupada = useMemo(() => agruparArtilhariaPorModalidade(bundle.artilharia), [bundle.artilharia]);
+  const artilhariaFutsalAgrupada = useMemo(() => {
+    const grupos = agruparArtilhariaFutsalPorCategoria(bundle.artilharia);
+    const termo = artBuscaRapida.trim().toLowerCase();
+    return grupos
+      .filter((g) => {
+        if (artCatFiltro !== 'TODAS' && g.categoria !== artCatFiltro) return false;
+        if (artSexoFiltro !== 'TODOS' && g.sexo !== artSexoFiltro) return false;
+        return true;
+      })
+      .map((g) => ({
+        ...g,
+        ranking: g.ranking.filter((art) => {
+          if (artEscolaId && art.escolaId !== artEscolaId) return false;
+          if (termo) {
+            const texto = `${art.atletaNome} ${art.escolaNome} ${art.escolaSigla || ''}`.toLowerCase();
+            if (!texto.includes(termo)) return false;
+          }
+          return true;
+        }),
+      }))
+      .filter((g) => g.ranking.length > 0);
+  }, [bundle.artilharia, artCatFiltro, artSexoFiltro, artEscolaId, artBuscaRapida]);
+
+  const artilhariaFutsalTotalAtletas = useMemo(
+    () => artilhariaFutsalAgrupada.reduce((acc, g) => acc + g.ranking.length, 0),
+    [artilhariaFutsalAgrupada]
+  );
+
+  const artilhariaFutsalPorAtletaKey = useMemo(() => {
+    const mapa = new Map<string, number>();
+    artilhariaFutsalAgrupada.forEach((g) => {
+      g.ranking.forEach((r) => {
+        if (r.atletaId) mapa.set(r.atletaId, r.gols);
+      });
+    });
+    return mapa;
+  }, [artilhariaFutsalAgrupada]);
 
   // Upload e compressão rápida de foto de notícia para base64 leve
   const handleUploadFotoNoticia = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -510,44 +591,210 @@ export function AbaEventosCompeticao({
     }
   };
 
-  // ---- Handlers: Artilharia ----
+  // ---- Handlers: Artilharia (Foco Futsal) ----
+  const handleSomarGolsAtletaRapido = async (atl: Atleta, golsSomar = 1) => {
+    const esc = escolaPorIdMap.get(atl.escolaId);
+    if (!esc) {
+      alert('Escola do atleta não localizada.');
+      return;
+    }
+    const catFinal = JegdsRulesService.obterCategoriaAtleta(atl) || atl.categoriaCalculada || 'INFANTIL';
+    try {
+      setSalvandoArtId(atl.id);
+      setBundle((prev) => {
+        const idx = prev.artilharia.findIndex(
+          (item) =>
+            normalizarCodigoModalidade(item.modalidadeCodigo) === 'futsal' &&
+            item.categoria === catFinal &&
+            item.sexo === atl.sexo &&
+            (item.atletaId === atl.id ||
+              (item.escolaId === esc.id &&
+                item.atletaNome.trim().toLowerCase() === atl.nomeCompleto.trim().toLowerCase()))
+        );
+        if (idx >= 0) {
+          const updated = [...prev.artilharia];
+          updated[idx] = { ...updated[idx], gols: updated[idx].gols + golsSomar };
+          return { ...prev, artilharia: updated };
+        }
+        return {
+          ...prev,
+          artilharia: [
+            ...prev.artilharia,
+            {
+              id: `temp-${atl.id}-${Date.now()}`,
+              municipioId: municipioId || null,
+              atletaId: atl.id,
+              atletaNome: atl.nomeCompleto,
+              fotoUrl: atl.documentos?.foto3x4 || atl.fotoUrl || null,
+              escolaId: esc.id,
+              escolaNome: esc.nome,
+              escolaSigla: esc.sigla || esc.nome,
+              modalidadeCodigo: 'futsal',
+              modalidadeNome: 'Futsal',
+              categoria: catFinal,
+              sexo: atl.sexo,
+              gols: golsSomar,
+            },
+          ],
+        };
+      });
+
+      await EventosApi.criar('artilharia', {
+        municipioId,
+        atletaId: atl.id,
+        atletaNome: atl.nomeCompleto,
+        fotoUrl: atl.documentos?.foto3x4 || atl.fotoUrl || null,
+        escolaId: esc.id,
+        escolaNome: esc.nome,
+        escolaSigla: esc.sigla || esc.nome,
+        modalidadeCodigo: 'futsal',
+        modalidadeNome: 'Futsal',
+        categoria: catFinal,
+        sexo: atl.sexo,
+        gols: golsSomar,
+        modo: 'SOMA',
+      });
+      await carregarDados(true);
+    } catch (err: any) {
+      alert(err.message || 'Erro ao somar gol na artilharia');
+      await carregarDados(true);
+    } finally {
+      setSalvandoArtId(null);
+    }
+  };
+
   const handleAdicionarArtilheiro = async (e: React.FormEvent) => {
     e.preventDefault();
     const esc = escolas.find((x) => x.id === artEscolaId);
-    const atl = atletas.find((x) => x.id === artAtletaId);
-    const nomeFinal = atl ? atl.nomeCompleto : artAtletaNomeLivre.trim();
+    const nomeFinal = artAtletaNomeLivre.trim().toUpperCase();
     if (!esc || !nomeFinal) {
-      alert('Selecione a escola e o atleta.');
+      alert('Selecione a escola e digite o nome do atleta.');
       return;
     }
-    const modObj = MODALIDADES_EVENTOS_OPCOES.find((m) => m.codigo === artModCodigo) || {
-      codigo: artModCodigo,
-      nome: artModCodigo,
-    };
     try {
       setSalvando(true);
       await EventosApi.criar('artilharia', {
         municipioId,
-        atletaId: atl?.id || null,
+        atletaId: null,
         atletaNome: nomeFinal,
-        fotoUrl: atl?.documentos?.foto3x4 || null,
+        fotoUrl: null,
         escolaId: esc.id,
         escolaNome: esc.nome,
         escolaSigla: esc.sigla || esc.nome,
-        modalidadeCodigo: modObj.codigo,
-        modalidadeNome: modObj.nome,
-        categoria: atl?.categoriaCalculada || artCat,
-        sexo: atl?.sexo || artSexo,
-        gols: Number(artGols || 1),
+        modalidadeCodigo: 'futsal',
+        modalidadeNome: 'Futsal',
+        categoria: artCat,
+        sexo: artSexo,
+        gols: Math.max(1, Number(artGols || 1)),
+        modo: 'SOMA',
       });
-      setArtAtletaId('');
       setArtAtletaNomeLivre('');
       setArtGols(1);
-      await carregarDados();
+      await carregarDados(true);
     } catch (err: any) {
       alert(err.message || 'Erro ao registrar artilheiro');
     } finally {
       setSalvando(false);
+    }
+  };
+
+  const cancelarTimerArtilharia = (id: string) => {
+    if (artTimersRef.current[id]) {
+      clearTimeout(artTimersRef.current[id]);
+      delete artTimersRef.current[id];
+    }
+  };
+
+  const getArtGolDraft = (art: { id: string; gols: number }) => {
+    const raw = artGolsDrafts[art.id];
+    const str = raw !== undefined ? raw : String(art.gols);
+    const num = parseScoreInput(str);
+    return { str, num, alterado: num !== art.gols };
+  };
+
+  const handleEditarArtGolInput = (artId: string, rawVal: string) => {
+    cancelarTimerArtilharia(artId);
+    const clean = rawVal.replace(/\D/g, '').slice(0, 3);
+    setArtGolsDrafts((prev) => ({ ...prev, [artId]: clean }));
+  };
+
+  const handleAjustarGolTabela = (art: { id: string; gols: number }, delta: number) => {
+    const atual = getArtGolDraft(art).num;
+    const novo = Math.max(0, Math.min(999, atual + delta));
+    setArtGolsDrafts((prev) => ({ ...prev, [art.id]: String(novo) }));
+    setBundle((prev) => ({
+      ...prev,
+      artilharia: prev.artilharia.map((item) => (item.id === art.id ? { ...item, gols: novo } : item)),
+    }));
+    cancelarTimerArtilharia(art.id);
+    artTimersRef.current[art.id] = setTimeout(async () => {
+      delete artTimersRef.current[art.id];
+      try {
+        await EventosApi.atualizar('artilharia', art.id, { gols: novo });
+        setArtGolsDrafts((prev) => {
+          const next = { ...prev };
+          delete next[art.id];
+          return next;
+        });
+        await carregarDados(true);
+      } catch (err: any) {
+        alert(err.message || 'Erro ao atualizar gols');
+      }
+    }, 650);
+  };
+
+  const handleSalvarGolIndividual = async (art: { id: string; gols: number }) => {
+    cancelarTimerArtilharia(art.id);
+    const novo = getArtGolDraft(art).num;
+    try {
+      setSalvandoArtId(art.id);
+      setBundle((prev) => ({
+        ...prev,
+        artilharia: prev.artilharia.map((item) => (item.id === art.id ? { ...item, gols: novo } : item)),
+      }));
+      await EventosApi.atualizar('artilharia', art.id, { gols: novo });
+      setArtGolsDrafts((prev) => {
+        const next = { ...prev };
+        delete next[art.id];
+        return next;
+      });
+      await carregarDados(true);
+    } catch (err: any) {
+      alert(err.message || 'Erro ao atualizar gols');
+    } finally {
+      setSalvandoArtId(null);
+    }
+  };
+
+  const artilheirosComDraftAlterado = useMemo(() => {
+    return bundle.artilharia.filter((a) => {
+      if (!(a.id in artGolsDrafts)) return false;
+      return parseScoreInput(artGolsDrafts[a.id]) !== a.gols;
+    });
+  }, [bundle.artilharia, artGolsDrafts]);
+
+  const handleSalvarArtGolsLote = async () => {
+    if (artilheirosComDraftAlterado.length === 0) return;
+    const itens = artilheirosComDraftAlterado.map((a) => {
+      cancelarTimerArtilharia(a.id);
+      return { id: a.id, gols: parseScoreInput(artGolsDrafts[a.id]) };
+    });
+    try {
+      setSalvandoArtId('LOTE');
+      const mapNovos = new Map(itens.map((i) => [i.id, i.gols]));
+      setBundle((prev) => ({
+        ...prev,
+        artilharia: prev.artilharia.map((item) =>
+          mapNovos.has(item.id) ? { ...item, gols: mapNovos.get(item.id)! } : item
+        ),
+      }));
+      await EventosApi.atualizar('artilharia_atualizar_lote', 'lote', { itens });
+      setArtGolsDrafts({});
+      await carregarDados(true);
+    } catch (err: any) {
+      alert(err.message || 'Erro ao salvar gols em lote');
+    } finally {
+      setSalvandoArtId(null);
     }
   };
 
@@ -1339,130 +1586,439 @@ export function AbaEventosCompeticao({
       )}
 
       {/* ============================================================ */}
-      {/* SUB-ABA 4: ARTILHARIA / RANKING DE GOLS POR MODALIDADE */}
+      {/* SUB-ABA 4: ARTILHARIA / RANKING DE GOLS (FOCO FUTSAL)       */}
       {/* ============================================================ */}
       {subAba === 'ARTILHARIA' && (
-        <div className="space-y-6">
-          <form onSubmit={handleAdicionarArtilheiro} className="bg-white border border-[#E2EAE5] rounded-2xl p-5 shadow-2xs space-y-4">
-            <h3 className="text-sm font-black text-[#17221D]">Registrar Artilheiro / Gols por Modalidade</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="space-y-5">
+          {/* Painel de Lançamento Ultra-Rápido (Busca + Filtros + Clique +1) */}
+          <div className="bg-white border border-[#E2EAE5] rounded-2xl p-5 shadow-2xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <label className="text-[11px] font-bold text-slate-500 block mb-1">Modalidade</label>
-                <select value={artModCodigo} onChange={(e) => setArtModCodigo(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white">
-                  {MODALIDADES_EVENTOS_OPCOES.map((m) => (
-                    <option key={m.codigo} value={m.codigo}>{m.nome}</option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-md bg-[#E8F7F1] text-[#087A5B] text-[10px] font-black uppercase tracking-wider">
+                    Foco Edição 2026 • Futsal
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    {artilhariaFutsalTotalAtletas} artilheiro(s) na tabela
+                  </span>
+                </div>
+                <h3 className="text-sm font-black text-[#17221D] mt-1">
+                  Lançamento Rápido de Gols — Futsal
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Busque o atleta ou filtre por categoria/escola e clique em <strong>+1 Gol</strong> (soma automática sem duplicar). Dica: também dá para lançar direto no botão <strong>Gols</strong> de cada jogo do Chaveamento!
+                </p>
               </div>
-              <div>
-                <label className="text-[11px] font-bold text-slate-500 block mb-1">Escola *</label>
-                <select
-                  value={artEscolaId}
-                  onChange={(e) => {
-                    setArtEscolaId(e.target.value);
-                    setArtAtletaId('');
-                  }}
-                  required
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                >
-                  <option value="">Selecione a escola...</option>
-                  {escolasOrdenadas.map((e) => (
-                    <option key={e.id} value={e.id}>{e.nome} ({e.sigla})</option>
-                  ))}
-                </select>
+              <button
+                type="button"
+                onClick={() => setArtMostrarAvulso((v) => !v)}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-[#F7F9F8] hover:bg-slate-100 text-[11px] font-bold text-[#0F2540] cursor-pointer"
+              >
+                {artMostrarAvulso ? 'Ocultar avulso' : '+ Lançar atleta avulso'}
+              </button>
+            </div>
+
+            {/* Barra única de busca e filtro (vale tanto para lançar quanto para filtrar a tabela abaixo) */}
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <div className="sm:col-span-5 relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={artBuscaRapida}
+                  onChange={(e) => setArtBuscaRapida(e.target.value)}
+                  placeholder="Buscar atleta ou escola para somar gol ou filtrar tabela..."
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-[#F7F9F8] focus:bg-white text-xs font-semibold text-[#17221D] focus:outline-none focus:border-[#00A878]"
+                />
               </div>
-              <div>
-                <label className="text-[11px] font-bold text-slate-500 block mb-1">Atleta Cadastrado (puxa foto 3×4!)</label>
+              <div className="sm:col-span-2">
                 <select
-                  value={artAtletaId}
-                  onChange={(e) => setArtAtletaId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                  value={artCatFiltro}
+                  onChange={(e) => setArtCatFiltro(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-[#17221D]"
                 >
-                  <option value="">Selecionar atleta ou digitar ao lado...</option>
-                  {atletasDaEscolaArtilharia.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.nomeCompleto} ({a.categoriaCalculada})
+                  <option value="TODAS">Todas Categorias</option>
+                  {CATEGORIAS_EVENTOS.map((c) => (
+                    <option key={c} value={c}>
+                      {c === 'PRE_MIRIM' ? 'Pré-Mirim' : c}
                     </option>
                   ))}
                 </select>
               </div>
-              {!artAtletaId && (
-                <div>
-                  <label className="text-[11px] font-bold text-slate-500 block mb-1">Ou digite o nome do atleta</label>
-                  <input
-                    type="text"
-                    value={artAtletaNomeLivre}
-                    onChange={(e) => setArtAtletaNomeLivre(e.target.value)}
-                    placeholder="Nome do estudante-atleta"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
-                  />
-                </div>
-              )}
-              <div>
-                <label className="text-[11px] font-bold text-slate-500 block mb-1">Gols / Pontos iniciais</label>
-                <input
-                  type="number"
-                  min={1}
-                  value={artGols}
-                  onChange={(e) => setArtGols(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
-                />
+              <div className="sm:col-span-2">
+                <select
+                  value={artSexoFiltro}
+                  onChange={(e) => setArtSexoFiltro(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-[#17221D]"
+                >
+                  <option value="TODOS">Masc & Fem</option>
+                  <option value="MASCULINO">Masculino</option>
+                  <option value="FEMININO">Feminino</option>
+                </select>
               </div>
-              <button type="submit" disabled={salvando} className="px-4 py-2 rounded-xl bg-[#00A878] hover:bg-[#087A5B] text-white text-xs font-black cursor-pointer self-end h-[38px]">
-                + Adicionar à Artilharia
-              </button>
+              <div className="sm:col-span-3">
+                <select
+                  value={artEscolaId}
+                  onChange={(e) => setArtEscolaId(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-[#17221D]"
+                >
+                  <option value="">Todas as Escolas</option>
+                  {escolasOrdenadas.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.sigla ? `${e.sigla} — ${e.nome}` : e.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-          </form>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {artilhariaAgrupada.map((grupo) => (
-              <div key={grupo.modalidadeCodigo} className="bg-white border border-[#E2EAE5] rounded-2xl p-4 shadow-2xs space-y-3">
-                <h4 className="text-sm font-black text-[#17221D] border-b border-slate-100 pb-2">
-                  Artilharia • {grupo.modalidadeNome}
-                </h4>
-                <div className="space-y-2">
-                  {grupo.ranking.map((art, idx) => (
-                    <div key={art.id} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#F7F9F8] border border-[#E2EAE5]">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-6 h-6 rounded-full bg-[#17221D] text-white text-[11px] font-black flex items-center justify-center shrink-0">
-                          {idx + 1}
-                        </span>
-                        {art.fotoUrl && (
-                          <img src={art.fotoUrl} alt={art.atletaNome} className="w-8 h-8 rounded-full object-cover border border-[#00A878] shrink-0" />
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-xs font-black text-[#17221D] truncate">{art.atletaNome}</p>
-                          <p className="text-[10px] font-bold text-slate-500 truncate">{art.escolaSigla || art.escolaNome} • {art.categoria}</p>
+            {/* Resultados instantâneos de atletas para somar gol em 1 clique */}
+            {candidatosFutsalRapido.length > 0 && (
+              <div className="rounded-xl bg-[#F7F9F8] border border-[#E2EAE5] p-3 space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-[#087A5B] uppercase tracking-wider">
+                    Atletas encontrados ({candidatosFutsalRapido.length}) — clique para somar gols
+                  </span>
+                  {(artBuscaRapida || artEscolaId || artCatFiltro !== 'TODAS' || artSexoFiltro !== 'TODOS') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setArtBuscaRapida('');
+                        setArtEscolaId('');
+                        setArtCatFiltro('TODAS');
+                        setArtSexoFiltro('TODOS');
+                      }}
+                      className="text-slate-500 hover:text-rose-600 font-semibold cursor-pointer"
+                    >
+                      Limpar filtros
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {candidatosFutsalRapido.map((atl) => {
+                    const esc = escolaPorIdMap.get(atl.escolaId);
+                    const catAtl = JegdsRulesService.obterCategoriaAtleta(atl) || atl.categoriaCalculada || '';
+                    const golsAtuais = artilhariaFutsalPorAtletaKey.get(atl.id) || 0;
+                    const busy = salvandoArtId === atl.id;
+                    return (
+                      <div
+                        key={atl.id}
+                        className="bg-white rounded-xl p-2.5 border border-slate-200/80 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {(atl.documentos?.foto3x4 || atl.fotoUrl) ? (
+                            <img
+                              src={atl.documentos?.foto3x4 || atl.fotoUrl}
+                              alt={atl.nomeCompleto}
+                              className="w-8 h-8 rounded-full object-cover border border-[#00A878] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-8 h-8 rounded-full bg-[#E8F7F1] text-[#087A5B] text-[10px] font-black flex items-center justify-center shrink-0">
+                              {atl.nomeCompleto.slice(0, 2)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#17221D] truncate" title={atl.nomeCompleto}>
+                              {atl.nomeCompleto}
+                            </p>
+                            <p className="text-[10px] text-slate-500 truncate">
+                              {esc?.sigla || esc?.nome} • {catAtl} • {atl.sexo === 'FEMININO' ? 'Fem' : 'Masc'}
+                              {golsAtuais > 0 && (
+                                <strong className="text-[#087A5B] ml-1">({golsAtuais})</strong>
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleSomarGolsAtletaRapido(atl, 1)}
+                            className="px-2 py-1 rounded-lg bg-[#00A878] hover:bg-[#087A5B] text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
+                            title="Somar +1 gol"
+                          >
+                            +1
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleSomarGolsAtletaRapido(atl, 2)}
+                            className="px-1.5 py-1 rounded-lg bg-[#0F2540] hover:bg-[#17355A] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            title="Somar +2 gols"
+                          >
+                            +2
+                          </button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => EventosApi.atualizar('artilharia', art.id, { gols: Math.max(0, art.gols - 1) }).then(carregarDados)}
-                          className="w-6 h-6 rounded-md bg-white border border-slate-200 text-xs font-black cursor-pointer"
-                        >
-                          -
-                        </button>
-                        <span className="px-2 py-0.5 rounded-md bg-[#E8F7F1] text-[#087A5B] text-xs font-black">
-                          {art.gols}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => EventosApi.atualizar('artilharia', art.id, { gols: art.gols + 1 }).then(carregarDados)}
-                          className="w-6 h-6 rounded-md bg-[#00A878] text-white text-xs font-black cursor-pointer"
-                        >
-                          +
-                        </button>
-                        <button type="button" onClick={() => handleExcluir('artilharia', art.id)} className="p-1 text-rose-500 hover:bg-rose-50 rounded-md cursor-pointer">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
-            ))}
+            )}
+
+            {/* Formulário opcional para atleta avulso (não listado) */}
+            {artMostrarAvulso && (
+              <form
+                onSubmit={handleAdicionarArtilheiro}
+                className="rounded-xl bg-[#F7F9F8] border border-[#E2EAE5] p-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+              >
+                <div className="sm:col-span-3">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Escola *</label>
+                  <select
+                    value={artEscolaId}
+                    onChange={(e) => setArtEscolaId(e.target.value)}
+                    required
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                  >
+                    <option value="">Selecione...</option>
+                    {escolasOrdenadas.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.sigla || e.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Categoria</label>
+                  <select
+                    value={artCat}
+                    onChange={(e) => setArtCat(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                  >
+                    {CATEGORIAS_EVENTOS.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Naipe</label>
+                  <select
+                    value={artSexo}
+                    onChange={(e) => setArtSexo(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                  >
+                    <option value="MASCULINO">Masculino</option>
+                    <option value="FEMININO">Feminino</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Nome do Atleta *</label>
+                  <input
+                    type="text"
+                    required
+                    value={artAtletaNomeLivre}
+                    onChange={(e) => setArtAtletaNomeLivre(e.target.value)}
+                    placeholder="Nome completo"
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
+                  />
+                </div>
+                <div className="sm:col-span-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Gols</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={artGols}
+                    onChange={(e) => setArtGols(Number(e.target.value))}
+                    className="w-full px-2 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-center"
+                  />
+                </div>
+                <div className="sm:col-span-1">
+                  <button
+                    type="submit"
+                    disabled={salvando}
+                    className="w-full py-2 rounded-xl bg-[#00A878] hover:bg-[#087A5B] text-white text-xs font-black cursor-pointer"
+                  >
+                    + Add
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
+
+          {/* Barra flutuante para salvar vários gols editados na tabela de uma só vez */}
+          {artilheirosComDraftAlterado.length > 0 && (
+            <div className="sticky top-2 z-20 rounded-xl bg-[#0F2540] text-white px-4 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2.5 border border-emerald-400/30">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="px-2 py-0.5 rounded-full bg-[#00A878] text-white font-black tabular-nums">
+                  {artilheirosComDraftAlterado.length}
+                </span>
+                <span className="font-semibold">
+                  alteração(ões) na tabela de gols aguardando confirmação
+                </span>
+              </div>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setArtGolsDrafts({})}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+                >
+                  Descartar
+                </button>
+                <button
+                  type="button"
+                  disabled={salvandoArtId === 'LOTE'}
+                  onClick={handleSalvarArtGolsLote}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#00A878] hover:bg-[#087A5B] text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                >
+                  {salvandoArtId === 'LOTE'
+                    ? 'Salvando...'
+                    : `Salvar Gols (${artilheirosComDraftAlterado.length})`}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Tabela de Artilharia do Futsal separada por Categoria e Naipe */}
+          {artilhariaFutsalAgrupada.length === 0 ? (
+            <div className="bg-white border border-[#E2EAE5] rounded-2xl p-10 text-center space-y-2">
+              <Target className="w-8 h-8 text-slate-300 mx-auto" />
+              <p className="text-sm font-bold text-[#17221D]">
+                Nenhum gol de Futsal encontrado para os filtros selecionados.
+              </p>
+              <p className="text-xs text-slate-500">
+                Use a busca acima para lançar o primeiro gol ou clique em <strong>Gols</strong> direto em uma partida de Futsal no Chaveamento.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              {artilhariaFutsalAgrupada.map((grupo) => (
+                <div
+                  key={grupo.chave}
+                  className="bg-white border border-[#E2EAE5] rounded-2xl overflow-hidden shadow-2xs"
+                >
+                  <div className="px-4 py-3 bg-[#F7F9F8] border-b border-[#E2EAE5] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Target className="w-4 h-4 text-[#00A878]" />
+                      <h4 className="text-xs sm:text-sm font-black text-[#17221D]">
+                        Futsal • {grupo.categoriaLabel} ({grupo.sexoLabel})
+                      </h4>
+                    </div>
+                    <span className="text-[11px] font-bold text-slate-500">
+                      {grupo.ranking.length} atleta(s)
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50/70 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100">
+                        <tr>
+                          <th className="py-2 pl-3 pr-2 w-10">#</th>
+                          <th className="py-2 px-2">Atleta</th>
+                          <th className="py-2 px-2">Escola</th>
+                          <th className="py-2 px-2 text-center">Gols</th>
+                          <th className="py-2 pl-2 pr-3 text-right w-16">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {grupo.ranking.map((art, idx) => {
+                          const draft = getArtGolDraft(art);
+                          const busy = salvandoArtId === art.id;
+                          return (
+                            <tr key={art.id} className="hover:bg-slate-50/70 transition-colors">
+                              <td className="py-2 pl-3 pr-2">
+                                <span
+                                  className={`w-6 h-6 rounded-full text-[11px] font-black flex items-center justify-center ${
+                                    idx === 0
+                                      ? 'bg-amber-400 text-amber-950'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {idx + 1}º
+                                </span>
+                              </td>
+                              <td className="py-2 px-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {art.fotoUrl ? (
+                                    <img
+                                      src={art.fotoUrl}
+                                      alt={art.atletaNome}
+                                      className="w-7 h-7 rounded-full object-cover border border-[#00A878] shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-7 h-7 rounded-full bg-slate-100 text-slate-500 text-[10px] font-bold flex items-center justify-center shrink-0">
+                                      {art.atletaNome.slice(0, 2)}
+                                    </div>
+                                  )}
+                                  <span className="font-bold text-[#17221D] truncate max-w-[170px]" title={art.atletaNome}>
+                                    {art.atletaNome}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-2 px-2 text-[11px] font-semibold text-slate-500 truncate max-w-[110px]" title={art.escolaNome}>
+                                {art.escolaSigla || art.escolaNome}
+                              </td>
+                              <td className="py-2 px-2">
+                                <div className="flex items-center justify-center gap-1">
+                                  <button
+                                    type="button"
+                                    tabIndex={-1}
+                                    onClick={() => handleAjustarGolTabela(art, -1)}
+                                    className="w-5 h-6 rounded bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 font-bold cursor-pointer"
+                                  >
+                                    -
+                                  </button>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    pattern="[0-9]*"
+                                    aria-label={`Gols de ${art.atletaNome}`}
+                                    value={draft.str}
+                                    onFocus={(e) => e.currentTarget.select()}
+                                    onChange={(e) => handleEditarArtGolInput(art.id, e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleSalvarGolIndividual(art);
+                                      }
+                                    }}
+                                    className={`w-10 h-6 text-center text-xs font-black tabular-nums rounded-md border focus:outline-none focus:ring-2 focus:ring-[#00A878]/40 focus:border-[#00A878] ${
+                                      draft.alterado
+                                        ? 'border-[#00A878] bg-emerald-50 text-[#087A5B]'
+                                        : 'border-slate-200 bg-[#F7F9F8] text-[#17221D]'
+                                    }`}
+                                  />
+                                  <button
+                                    type="button"
+                                    tabIndex={-1}
+                                    onClick={() => handleAjustarGolTabela(art, 1)}
+                                    className="w-5 h-6 rounded bg-[#00A878] hover:bg-[#087A5B] text-white font-bold cursor-pointer"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="py-2 pl-2 pr-3 text-right">
+                                <div className="flex items-center justify-end gap-1">
+                                  {draft.alterado && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleSalvarGolIndividual(art)}
+                                      className="px-1.5 py-0.5 rounded bg-[#00A878] hover:bg-[#087A5B] text-white text-[10px] font-bold cursor-pointer"
+                                      title="Salvar gols"
+                                    >
+                                      OK
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleExcluir('artilharia', art.id)}
+                                    className="p-1 text-rose-500 hover:bg-rose-50 rounded-md cursor-pointer"
+                                    title="Remover da artilharia"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

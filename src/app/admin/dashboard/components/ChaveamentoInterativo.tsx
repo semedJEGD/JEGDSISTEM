@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { gerarPdfChaveamentoVisual } from '@/lib/pdf/tabela-jogos';
 import { JegdsRulesService } from '@/services/jegds-rules';
-import { Escola } from '@/types/jegd';
+import { Atleta, Escola, InscricaoEquipe } from '@/types/jegd';
 import {
   ArtilhariaEventoItem,
   ChaveamentoEventoItem,
@@ -58,6 +58,8 @@ interface ChaveamentoInterativoProps {
   chaveamento: ChaveamentoEventoItem;
   partidas: PartidaEventoItem[];
   escolas: Escola[];
+  atletas?: Atleta[];
+  inscricoes?: InscricaoEquipe[];
   artilharia?: ArtilhariaEventoItem[];
   onAtualizado: () => Promise<void>;
 }
@@ -132,6 +134,8 @@ export function ChaveamentoInterativo({
   chaveamento,
   partidas,
   escolas,
+  atletas = [],
+  inscricoes = [],
   artilharia = [],
   onAtualizado,
 }: ChaveamentoInterativoProps) {
@@ -205,6 +209,18 @@ export function ChaveamentoInterativo({
     ];
   }, [isVolei, isTenisMesa, mdTenisMesa]);
 
+  // Lançamento rápido de gols da partida (foco Futsal)
+  const [partidaGolsModal, setPartidaGolsModal] = useState<PartidaEventoItem | null>(null);
+  const [golsPartidaDraft, setGolsPartidaDraft] = useState<Record<string, number>>({});
+  const [buscaGolA, setBuscaGolA] = useState('');
+  const [buscaGolB, setBuscaGolB] = useState('');
+  const [mostrarTodosEscolaGols, setMostrarTodosEscolaGols] = useState(false);
+  const [avulsoNomeA, setAvulsoNomeA] = useState('');
+  const [avulsoGolsA, setAvulsoGolsA] = useState('1');
+  const [avulsoNomeB, setAvulsoNomeB] = useState('');
+  const [avulsoGolsB, setAvulsoGolsB] = useState('1');
+  const [salvandoGolsPartida, setSalvandoGolsPartida] = useState(false);
+
   // Finalização do campeonato
   const [abrirFinalizar, setAbrirFinalizar] = useState(false);
   const [finCampeaoId, setFinCampeaoId] = useState('');
@@ -213,6 +229,164 @@ export function ChaveamentoInterativo({
   const [finArtilheiroNome, setFinArtilheiroNome] = useState('');
   const [finArtilheiroGols, setFinArtilheiroGols] = useState('');
   const [lancarMedalhasAuto, setLancarMedalhasAuto] = useState(true);
+
+  const isFutsal = modNorm === 'futsal';
+
+  const artilhariaFutsalAtualMap = useMemo(() => {
+    const mapa = new Map<string, number>();
+    artilharia.forEach((a) => {
+      if (normalizarCodigoModalidade(a.modalidadeCodigo) !== 'futsal') return;
+      if (a.categoria !== chaveamento.categoria || a.sexo !== chaveamento.sexo) return;
+      const key = a.atletaId || `nome:${a.escolaId}:${a.atletaNome.trim().toLowerCase()}`;
+      mapa.set(key, (mapa.get(key) || 0) + (a.gols || 0));
+    });
+    return mapa;
+  }, [artilharia, chaveamento.categoria, chaveamento.sexo]);
+
+  const atletasElegiveisFutsalPorEscola = useMemo(() => {
+    const inscFutsalIds = new Set<string>();
+    inscricoes.forEach((i) => {
+      if (normalizarCodigoModalidade(i.modalidadeCodigo) !== 'futsal') return;
+      if (i.categoria !== chaveamento.categoria || i.sexo !== chaveamento.sexo) return;
+      (i.atletaIds || []).forEach((id) => inscFutsalIds.add(id));
+    });
+
+    return (escolaId: string, incluirTodosDaEscola: boolean) => {
+      const lista = atletas
+        .filter((a) => {
+          if (a.escolaId !== escolaId) return false;
+          if (incluirTodosDaEscola) return true;
+          const catAtl = JegdsRulesService.obterCategoriaAtleta(a);
+          if (catAtl !== chaveamento.categoria || a.sexo !== chaveamento.sexo) return false;
+          if (inscFutsalIds.has(a.id)) return true;
+          return Boolean(
+            a.modalidadesInscritas?.some((m) => normalizarCodigoModalidade(m.modalidadeCodigo) === 'futsal')
+          );
+        })
+        .sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-BR'));
+
+      if (lista.length > 0 || incluirTodosDaEscola) return lista;
+      return atletas
+        .filter((a) => {
+          if (a.escolaId !== escolaId) return false;
+          const catAtl = JegdsRulesService.obterCategoriaAtleta(a);
+          return catAtl === chaveamento.categoria && a.sexo === chaveamento.sexo;
+        })
+        .sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-BR'));
+    };
+  }, [atletas, inscricoes, chaveamento.categoria, chaveamento.sexo]);
+
+  const abrirModalGolsPartida = (p: PartidaEventoItem) => {
+    setPartidaGolsModal(p);
+    setGolsPartidaDraft({});
+    setBuscaGolA('');
+    setBuscaGolB('');
+    setMostrarTodosEscolaGols(false);
+    setAvulsoNomeA('');
+    setAvulsoGolsA('1');
+    setAvulsoNomeB('');
+    setAvulsoGolsB('1');
+  };
+
+  const ajustarGolPartidaDraft = (atletaId: string, delta: number) => {
+    setGolsPartidaDraft((prev) => {
+      const atual = prev[atletaId] || 0;
+      const prox = Math.max(0, Math.min(99, atual + delta));
+      if (prox === 0) {
+        const next = { ...prev };
+        delete next[atletaId];
+        return next;
+      }
+      return { ...prev, [atletaId]: prox };
+    });
+  };
+
+  const handleSalvarGolsPartida = async () => {
+    if (!partidaGolsModal) return;
+    const p = partidaGolsModal;
+    const itens: Record<string, any>[] = [];
+
+    Object.entries(golsPartidaDraft).forEach(([atletaId, gols]) => {
+      if (!gols || gols <= 0) return;
+      const atl = atletas.find((a) => a.id === atletaId);
+      if (!atl) return;
+      const esc = escolas.find((e) => e.id === atl.escolaId);
+      const isA = atl.escolaId === p.escolaAId;
+      itens.push({
+        municipioId: municipioId || chaveamento.municipioId,
+        atletaId: atl.id,
+        atletaNome: atl.nomeCompleto,
+        fotoUrl: atl.documentos?.foto3x4 || atl.fotoUrl || null,
+        escolaId: atl.escolaId,
+        escolaNome: esc?.nome || (isA ? p.escolaANome : p.escolaBNome),
+        escolaSigla: esc?.sigla || (isA ? p.escolaASigla : p.escolaBSigla) || esc?.nome,
+        modalidadeCodigo: 'futsal',
+        modalidadeNome: 'Futsal',
+        categoria: chaveamento.categoria,
+        sexo: chaveamento.sexo,
+        gols,
+        modo: 'SOMA',
+      });
+    });
+
+    if (avulsoNomeA.trim() && Number(avulsoGolsA) > 0) {
+      itens.push({
+        municipioId: municipioId || chaveamento.municipioId,
+        atletaId: null,
+        atletaNome: avulsoNomeA.trim().toUpperCase(),
+        escolaId: p.escolaAId,
+        escolaNome: p.escolaANome,
+        escolaSigla: p.escolaASigla || p.escolaANome,
+        modalidadeCodigo: 'futsal',
+        modalidadeNome: 'Futsal',
+        categoria: chaveamento.categoria,
+        sexo: chaveamento.sexo,
+        gols: Number(avulsoGolsA),
+        modo: 'SOMA',
+      });
+    }
+
+    if (avulsoNomeB.trim() && Number(avulsoGolsB) > 0) {
+      itens.push({
+        municipioId: municipioId || chaveamento.municipioId,
+        atletaId: null,
+        atletaNome: avulsoNomeB.trim().toUpperCase(),
+        escolaId: p.escolaBId,
+        escolaNome: p.escolaBNome,
+        escolaSigla: p.escolaBSigla || p.escolaBNome,
+        modalidadeCodigo: 'futsal',
+        modalidadeNome: 'Futsal',
+        categoria: chaveamento.categoria,
+        sexo: chaveamento.sexo,
+        gols: Number(avulsoGolsB),
+        modo: 'SOMA',
+      });
+    }
+
+    if (itens.length === 0) {
+      alert('Marque +1 gol para pelo menos um atleta antes de salvar.');
+      return;
+    }
+
+    try {
+      setSalvandoGolsPartida(true);
+      await EventosApi.criar('artilharia_lote', {
+        municipioId: municipioId || chaveamento.municipioId,
+        itens,
+      });
+      const totalLancado = itens.reduce((acc, it) => acc + (Number(it.gols) || 0), 0);
+      setPartidaGolsModal(null);
+      setAvisoAvanco(
+        `${totalLancado} gol(s) de ${itens.length} atleta(s) somado(s) na Artilharia do Futsal (${chaveamento.categoria})!`
+      );
+      setTimeout(() => setAvisoAvanco(null), 5000);
+      await onAtualizado();
+    } catch (err: any) {
+      alert(err.message || 'Erro ao lançar gols na artilharia');
+    } finally {
+      setSalvandoGolsPartida(false);
+    }
+  };
 
   const configModalidade = useMemo(
     () => obterConfigColunasModalidade(chaveamento.modalidadeCodigo),
@@ -1743,7 +1917,30 @@ export function ChaveamentoInterativo({
           );
         })()}
 
-        {encerrado && (
+        {isFutsal && ambosDefinidos ? (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => abrirModalGolsPartida(p)}
+              className="px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+              title="Lançar gols dos artilheiros desta partida"
+            >
+              <Target className="w-3 h-3 text-amber-600" />
+              <span>Lançar Gols</span>
+            </button>
+            {encerrado && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleReabrir(p)}
+                className="text-[11px] text-slate-400 hover:text-[#0F2540] font-medium flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reabrir</span>
+              </button>
+            )}
+          </div>
+        ) : encerrado ? (
           <div className="flex items-center justify-end">
             <button
               type="button"
@@ -1755,7 +1952,7 @@ export function ChaveamentoInterativo({
               <span>Reabrir</span>
             </button>
           </div>
-        )}
+        ) : null}
       </div>
     );
   };
@@ -2281,6 +2478,18 @@ export function ChaveamentoInterativo({
                               {st.label}
                             </span>
 
+                            {isFutsal && ambosDefinidos && !cancelado && (
+                              <button
+                                type="button"
+                                onClick={() => abrirModalGolsPartida(p)}
+                                className="px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                                title="Lançar gols dos artilheiros desta partida"
+                              >
+                                <Target className="w-3 h-3 text-amber-600" />
+                                <span>Gols</span>
+                              </button>
+                            )}
+
                             {!encerrado ? (
                               <div className="flex items-center gap-1 flex-wrap justify-end">
                                 {ambosDefinidos && !cancelado && draft.alterado && (
@@ -2639,39 +2848,51 @@ export function ChaveamentoInterativo({
                                   {p.escolaBSigla || p.escolaBNome}
                                 </span>
                               </div>
-                              {!encerrado ? (
-                                <div className="flex items-center gap-1 shrink-0">
-                                  {draft.alterado && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                {isFutsal && !isTbd(p.escolaAId) && !isTbd(p.escolaBId) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirModalGolsPartida(p)}
+                                    className="px-1.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-bold cursor-pointer"
+                                    title="Lançar gols desta partida na Artilharia"
+                                  >
+                                    ⚽
+                                  </button>
+                                )}
+                                {!encerrado ? (
+                                  <>
+                                    {draft.alterado && (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => handleSalvarPlacarSemEncerrar(p)}
+                                        className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[#0F2540] text-[10px] font-bold cursor-pointer"
+                                        title="Salvar placar sem encerrar"
+                                      >
+                                        Salvar
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       disabled={busy}
-                                      onClick={() => handleSalvarPlacarSemEncerrar(p)}
-                                      className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[#0F2540] text-[10px] font-bold cursor-pointer"
-                                      title="Salvar placar sem encerrar"
+                                      onClick={() => handleEncerrar(p)}
+                                      className="px-2 py-1 rounded-md bg-[#00A878] hover:bg-[#087A5B] text-white text-[10px] font-bold cursor-pointer"
                                     >
-                                      Salvar
+                                      OK
                                     </button>
-                                  )}
+                                  </>
+                                ) : (
                                   <button
                                     type="button"
                                     disabled={busy}
-                                    onClick={() => handleEncerrar(p)}
-                                    className="px-2 py-1 rounded-md bg-[#00A878] hover:bg-[#087A5B] text-white text-[10px] font-bold cursor-pointer"
+                                    onClick={() => handleReabrir(p)}
+                                    className="p-1 rounded-md text-slate-400 hover:text-[#0F2540] cursor-pointer"
+                                    title="Reabrir"
                                   >
-                                    OK
+                                    <RotateCcw className="w-3 h-3" />
                                   </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleReabrir(p)}
-                                  className="p-1 rounded-md text-slate-400 hover:text-[#0F2540] shrink-0 cursor-pointer"
-                                  title="Reabrir"
-                                >
-                                  <RotateCcw className="w-3 h-3" />
-                                </button>
-                              )}
+                                )}
+                              </div>
                             </div>
                           );
                         })}
@@ -3212,6 +3433,221 @@ export function ChaveamentoInterativo({
           </div>
         </div>
       )}
+      {/* ================================================================ */}
+      {/* MODAL: LANÇAR GOLS DA PARTIDA NA ARTILHARIA (FUTSAL)             */}
+      {/* ================================================================ */}
+      {partidaGolsModal && (() => {
+        const p = partidaGolsModal;
+        const listaA = atletasElegiveisFutsalPorEscola(p.escolaAId, mostrarTodosEscolaGols).filter(
+          (a) => !buscaGolA.trim() || a.nomeCompleto.toLowerCase().includes(buscaGolA.trim().toLowerCase())
+        );
+        const listaB = atletasElegiveisFutsalPorEscola(p.escolaBId, mostrarTodosEscolaGols).filter(
+          (a) => !buscaGolB.trim() || a.nomeCompleto.toLowerCase().includes(buscaGolB.trim().toLowerCase())
+        );
+        const sumA =
+          atletasElegiveisFutsalPorEscola(p.escolaAId, true).reduce(
+            (acc, a) => acc + (golsPartidaDraft[a.id] || 0),
+            0
+          ) + (avulsoNomeA.trim() ? Math.max(0, Number(avulsoGolsA) || 0) : 0);
+        const sumB =
+          atletasElegiveisFutsalPorEscola(p.escolaBId, true).reduce(
+            (acc, a) => acc + (golsPartidaDraft[a.id] || 0),
+            0
+          ) + (avulsoNomeB.trim() ? Math.max(0, Number(avulsoGolsB) || 0) : 0);
+
+        const renderColunaEscolaGols = (
+          escolaNomeLabel: string,
+          lista: Atleta[],
+          buscaVal: string,
+          setBuscaVal: (v: string) => void,
+          avulsoNome: string,
+          setAvulsoNome: (v: string) => void,
+          avulsoGols: string,
+          setAvulsoGols: (v: string) => void,
+          sumCol: number,
+          placarJogo: number
+        ) => (
+          <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3 space-y-2.5 flex flex-col">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
+              <span className="text-xs font-black text-[#0F2540] truncate">{escolaNomeLabel}</span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums shrink-0 ${
+                  sumCol === placarJogo && placarJogo > 0
+                    ? 'bg-emerald-100 text-[#087A5B]'
+                    : 'bg-amber-100 text-amber-900'
+                }`}
+              >
+                Lançados: {sumCol} / Placar: {placarJogo}
+              </span>
+            </div>
+            <input
+              type="text"
+              value={buscaVal}
+              onChange={(e) => setBuscaVal(e.target.value)}
+              placeholder="Buscar atleta..."
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-[#0F2540]"
+            />
+            <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+              {lista.length === 0 ? (
+                <p className="text-[11px] text-slate-400 text-center py-4">
+                  Nenhum atleta encontrado nesta escola.
+                </p>
+              ) : (
+                lista.map((atl) => {
+                  const qtd = golsPartidaDraft[atl.id] || 0;
+                  const totalAtual = artilhariaFutsalAtualMap.get(atl.id) || 0;
+                  return (
+                    <div
+                      key={atl.id}
+                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-colors ${
+                        qtd > 0
+                          ? 'bg-emerald-50 border-[#00A878]'
+                          : 'bg-white border-slate-200/80'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-[#0F2540] truncate">{atl.nomeCompleto}</p>
+                        {totalAtual > 0 && (
+                          <p className="text-[10px] font-semibold text-[#087A5B]">
+                            Já tem {totalAtual} gol(s) no campeonato
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => ajustarGolPartidaDraft(atl.id, -1)}
+                          className="w-6 h-6 rounded-md bg-white border border-slate-200 text-xs font-black text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <span className="w-6 text-center text-xs font-black tabular-nums text-[#0F2540]">
+                          {qtd}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => ajustarGolPartidaDraft(atl.id, 1)}
+                          className="w-6 h-6 rounded-md bg-[#00A878] hover:bg-[#087A5B] text-white text-xs font-black cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="pt-2 border-t border-slate-200/80 flex items-center gap-1.5">
+              <input
+                type="text"
+                value={avulsoNome}
+                onChange={(e) => setAvulsoNome(e.target.value)}
+                placeholder="Outro atleta (nome avulso)"
+                className="flex-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] text-[#0F2540]"
+              />
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={avulsoGols}
+                onChange={(e) => setAvulsoGols(e.target.value)}
+                className="w-12 px-1.5 py-1 rounded-md border border-slate-200 bg-white text-center text-[11px] font-bold"
+              />
+            </div>
+          </div>
+        );
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+            <div className="bg-white border border-slate-200 rounded-2xl max-w-4xl w-full p-4 sm:p-6 shadow-xl my-auto space-y-4">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#00A878]">
+                    Artilharia Futsal · J{p.numeroJogo || '-'} · {chaveamento.categoria} ·{' '}
+                    {chaveamento.sexo === 'MASCULINO' ? 'Masculino' : 'Feminino'}
+                  </span>
+                  <h4 className="text-base font-black text-[#0F2540] mt-0.5">
+                    {p.escolaASigla || p.escolaANome} ({p.placarA}) × ({p.placarB}){' '}
+                    {p.escolaBSigla || p.escolaBNome}
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    Clique em + para somar os gols desta partida no ranking oficial (soma automática sem duplicar atleta).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPartidaGolsModal(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label className="flex items-center gap-2 text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={mostrarTodosEscolaGols}
+                    onChange={(e) => setMostrarTodosEscolaGols(e.target.checked)}
+                    className="accent-[#00A878]"
+                  />
+                  <span>Mostrar todos os alunos da escola (mesmo de outras categorias/modalidades)</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {renderColunaEscolaGols(
+                  p.escolaASigla || p.escolaANome,
+                  listaA,
+                  buscaGolA,
+                  setBuscaGolA,
+                  avulsoNomeA,
+                  setAvulsoNomeA,
+                  avulsoGolsA,
+                  setAvulsoGolsA,
+                  sumA,
+                  p.placarA
+                )}
+                {renderColunaEscolaGols(
+                  p.escolaBSigla || p.escolaBNome,
+                  listaB,
+                  buscaGolB,
+                  setBuscaGolB,
+                  avulsoNomeB,
+                  setAvulsoNomeB,
+                  avulsoGolsB,
+                  setAvulsoGolsB,
+                  sumB,
+                  p.placarB
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+                <span className="text-xs text-slate-500">
+                  Total a somar: <strong className="text-[#0F2540]">{sumA + sumB} gol(s)</strong>
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPartidaGolsModal(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={salvandoGolsPartida}
+                    onClick={handleSalvarGolsPartida}
+                    className="px-5 py-2 rounded-xl bg-[#00A878] hover:bg-[#087A5B] text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {salvandoGolsPartida ? 'Salvando...' : 'Salvar Gols na Artilharia'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

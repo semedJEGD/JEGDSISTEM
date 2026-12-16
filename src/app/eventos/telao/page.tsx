@@ -34,7 +34,7 @@ import {
   MODALIDADES_EVENTOS_OPCOES,
   calcularClassificacaoPorChave,
   calcularQuadroMedalhas,
-  agruparArtilhariaPorModalidade,
+  agruparArtilhariaFutsalPorCategoria,
   formatarDataBR,
 } from '@/lib/eventos-service';
 import {
@@ -293,13 +293,15 @@ export default function TelaoEventosPage() {
 
     // 3. CAPÍTULOS POR MODALIDADE (SEM REPETIR PARTIDAS ISOLADAS JÁ MOSTRADAS ACIMA)
     const classificacoes = calcularClassificacaoPorChave(partidasFiltradas);
-    const artilhariaAgrupada = agruparArtilhariaPorModalidade(
-      bundle.artilharia.filter((a) => filtrarPorMod(a.modalidadeCodigo))
-    );
+    const artilhariaFutsalAgrupada = filtrarPorMod('futsal')
+      ? agruparArtilhariaFutsalPorCategoria(bundle.artilharia)
+      : [];
 
     const modsAtivasMap = new Map<string, string>();
     partidasFiltradas.forEach((p) => modsAtivasMap.set(p.modalidadeCodigo, p.modalidadeNome));
-    artilhariaAgrupada.forEach((a) => modsAtivasMap.set(a.modalidadeCodigo, a.modalidadeNome));
+    if (artilhariaFutsalAgrupada.length > 0 && !modsAtivasMap.has('futsal')) {
+      modsAtivasMap.set('futsal', 'Futsal');
+    }
 
     let noticiaCursor = 1;
     let videoCursor = 0;
@@ -348,14 +350,17 @@ export default function TelaoEventosPage() {
         });
       }
 
-      const artDaMod = artilhariaAgrupada.find((a) => a.modalidadeCodigo === modCodigo);
-      if (artDaMod && artDaMod.ranking.length > 0) {
-        lista.push({
-          id: `art-${modCodigo}`,
-          tag: `ARTILHARIA • ${modNome.toUpperCase()}`,
-          titulo: `Destaques & Gols — ${modNome}`,
-          tipo: 'ARTILHARIA',
-          payload: artDaMod,
+      const modLower = (modCodigo || modNome || '').toLowerCase();
+      if (modLower === 'futsal' && artilhariaFutsalAgrupada.length > 0) {
+        artilhariaFutsalAgrupada.forEach((grupoArt) => {
+          if (grupoArt.ranking.length === 0) return;
+          lista.push({
+            id: `art-futsal-${grupoArt.chave}`,
+            tag: `ARTILHARIA FUTSAL • ${grupoArt.categoriaLabel.toUpperCase()} ${grupoArt.sexoLabel.toUpperCase()}`,
+            titulo: `Artilheiros — Futsal ${grupoArt.categoriaLabel} (${grupoArt.sexoLabel})`,
+            tipo: 'ARTILHARIA',
+            payload: grupoArt,
+          });
         });
       }
 

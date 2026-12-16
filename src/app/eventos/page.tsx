@@ -33,7 +33,7 @@ import {
   FASES_LABEL,
   calcularClassificacaoPorChave,
   calcularQuadroMedalhas,
-  agruparArtilhariaPorModalidade,
+  agruparArtilhariaFutsalPorCategoria,
   formatarDataBR,
 } from '@/lib/eventos-service';
 import {
@@ -108,6 +108,9 @@ export default function EventosDoDiaPage() {
   const [filtroEscolaAtleta, setFiltroEscolaAtleta] = useState('TODAS');
   const [filtroModAtleta, setFiltroModAtleta] = useState('TODAS');
   const [filtroCatAtleta, setFiltroCatAtleta] = useState('TODAS');
+  const [buscaArtilharia, setBuscaArtilharia] = useState('');
+  const [filtroArtCat, setFiltroArtCat] = useState('TODAS');
+  const [filtroArtSexo, setFiltroArtSexo] = useState('TODOS');
   const [noticiaAberta, setNoticiaAberta] = useState<NoticiaEventoItem | null>(null);
   const [equipeAberta, setEquipeAberta] = useState<EquipeModalInfo | null>(null);
   const [municipioId, setMunicipioId] = useState<string | undefined>(undefined);
@@ -189,7 +192,29 @@ export default function EventosDoDiaPage() {
 
   const classificacoes = useMemo(() => calcularClassificacaoPorChave(bundle.partidas), [bundle.partidas]);
   const mataMata = useMemo(() => bundle.partidas.filter((p) => p.fase !== 'GRUPOS'), [bundle.partidas]);
-  const artilhariaAgrupada = useMemo(() => agruparArtilhariaPorModalidade(bundle.artilharia), [bundle.artilharia]);
+  const artilhariaFutsalAgrupada = useMemo(() => {
+    const grupos = agruparArtilhariaFutsalPorCategoria(bundle.artilharia);
+    const termo = buscaArtilharia.trim().toLowerCase();
+    return grupos
+      .filter((g) => {
+        if (filtroArtCat !== 'TODAS' && g.categoria !== filtroArtCat) return false;
+        if (filtroArtSexo !== 'TODOS' && g.sexo !== filtroArtSexo) return false;
+        return true;
+      })
+      .map((g) => ({
+        ...g,
+        ranking: g.ranking.filter((art) => {
+          if (!termo) return true;
+          const texto = `${art.atletaNome} ${art.escolaNome} ${art.escolaSigla || ''}`.toLowerCase();
+          return texto.includes(termo);
+        }),
+      }))
+      .filter((g) => g.ranking.length > 0);
+  }, [bundle.artilharia, filtroArtCat, filtroArtSexo, buscaArtilharia]);
+  const totalArtilheirosFutsal = useMemo(
+    () => artilhariaFutsalAgrupada.reduce((acc, g) => acc + g.ranking.length, 0),
+    [artilhariaFutsalAgrupada]
+  );
   const quadroMedalhas = useMemo(() => calcularQuadroMedalhas(bundle.medalhas), [bundle.medalhas]);
 
   const escolasComMedalha = useMemo(() => {
@@ -538,7 +563,12 @@ export default function EventosDoDiaPage() {
             { id: 'ATLETAS_DIA', label: 'Atletas', icon: Users, count: atletasDoDiaFiltrados.length },
             { id: 'JOGOS', label: 'Jogos e Placares', icon: Trophy, count: bundle.partidas.length },
             { id: 'TABELAS', label: 'Tabelas & Chaveamento', icon: CalendarClock, count: 0 },
-            { id: 'ARTILHARIA', label: 'Artilharia', icon: Target, count: bundle.artilharia.length },
+            {
+              id: 'ARTILHARIA',
+              label: 'Artilharia Futsal',
+              icon: Target,
+              count: agruparArtilhariaFutsalPorCategoria(bundle.artilharia).reduce((acc, g) => acc + g.ranking.length, 0),
+            },
             { id: 'MEDALHAS', label: 'Quadro de Medalhas', icon: Medal, count: bundle.medalhas.length },
           ] as const
         ).map((tab) => {
@@ -1197,48 +1227,131 @@ export default function EventosDoDiaPage() {
       )}
 
       {/* ============================================================ */}
-      {/* ABA 4: ARTILHARIA */}
+      {/* ABA 4: ARTILHARIA (FUTSAL POR CATEGORIA E NAIPE)             */}
       {/* ============================================================ */}
       {aba === 'ARTILHARIA' && (
-        <div>
-          {artilhariaAgrupada.length === 0 ? (
+        <div className="space-y-4">
+          <div className="bg-white border border-[#E2EAE5] rounded-2xl p-4 shadow-2xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#E8F7F1] text-[#087A5B] flex items-center justify-center shrink-0">
+                <Target className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-black text-[#17221D]">Artilharia Oficial • Futsal</h2>
+                <p className="text-[11px] text-slate-500">
+                  {totalArtilheirosFutsal} artilheiro(s) em disputa por categoria e naipe
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 flex-1 max-w-2xl">
+              <div className="sm:col-span-6 relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={buscaArtilharia}
+                  onChange={(e) => setBuscaArtilharia(e.target.value)}
+                  placeholder="Buscar atleta ou escola..."
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-[#F7F9F8] text-xs font-semibold text-[#17221D] focus:outline-none focus:border-[#00A878]"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <select
+                  value={filtroArtCat}
+                  onChange={(e) => setFiltroArtCat(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#17221D]"
+                >
+                  <option value="TODAS">Categorias</option>
+                  <option value="PRE_MIRIM">Pré-Mirim</option>
+                  <option value="MIRIM">Mirim</option>
+                  <option value="INFANTIL">Infantil</option>
+                  <option value="INFANTO">Infanto</option>
+                  <option value="JUNIOR">Júnior</option>
+                </select>
+              </div>
+              <div className="sm:col-span-3">
+                <select
+                  value={filtroArtSexo}
+                  onChange={(e) => setFiltroArtSexo(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#17221D]"
+                >
+                  <option value="TODOS">Masc & Fem</option>
+                  <option value="MASCULINO">Masculino</option>
+                  <option value="FEMININO">Feminino</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {artilhariaFutsalAgrupada.length === 0 ? (
             <div className="bg-white border border-[#E2EAE5] rounded-2xl p-10 text-center text-sm text-slate-500">
-              O ranking de artilheiros por modalidade será exibido assim que os primeiros gols forem registrados.
+              O ranking de artilheiros do Futsal será exibido assim que os primeiros gols forem registrados.
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {artilhariaAgrupada.map((grupo) => (
-                <div key={grupo.modalidadeCodigo} className="bg-white border border-[#E2EAE5] rounded-2xl overflow-hidden shadow-2xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {artilhariaFutsalAgrupada.map((grupo) => (
+                <div key={grupo.chave} className="bg-white border border-[#E2EAE5] rounded-2xl overflow-hidden shadow-2xs">
                   <div className="px-5 py-3.5 bg-[#F7F9F8] border-b border-[#E2EAE5] flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-[#17221D] flex items-center gap-2">
+                    <h3 className="text-sm font-black text-[#17221D] flex items-center gap-2">
                       <Target className="w-4 h-4 text-[#00A878]" />
-                      <span>Artilharia • {grupo.modalidadeNome}</span>
+                      <span>Futsal • {grupo.categoriaLabel} ({grupo.sexoLabel})</span>
                     </h3>
+                    <span className="text-[11px] font-bold text-slate-500">
+                      {grupo.ranking.length} atleta(s)
+                    </span>
                   </div>
-                  <div className="divide-y divide-slate-100">
-                    {grupo.ranking.map((art, i) => (
-                      <div key={art.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${i === 0 ? 'bg-amber-400 text-amber-950' : 'bg-slate-100 text-slate-600'}`}>
-                            {i + 1}º
-                          </span>
-                          {art.fotoUrl ? (
-                            <img src={art.fotoUrl} alt={art.atletaNome} className="w-10 h-10 rounded-full object-cover border border-[#00A878] shrink-0" />
-                          ) : (
-                            <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
-                              <User className="w-5 h-5" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-sm font-bold text-[#17221D] truncate">{art.atletaNome}</p>
-                            <p className="text-xs text-slate-500 truncate">{art.escolaSigla || art.escolaNome} • {art.categoria}</p>
-                          </div>
-                        </div>
-                        <span className="px-3 py-1 rounded-xl bg-[#E8F7F1] text-[#087A5B] font-black text-sm shrink-0">
-                          {art.gols} {art.gols === 1 ? 'gol' : 'gols'}
-                        </span>
-                      </div>
-                    ))}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50/70 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100">
+                        <tr>
+                          <th className="py-2 pl-4 pr-2 w-10">#</th>
+                          <th className="py-2 px-2">Atleta</th>
+                          <th className="py-2 px-2">Escola</th>
+                          <th className="py-2 pl-2 pr-4 text-right">Gols</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {grupo.ranking.map((art, i) => (
+                          <tr key={art.id} className={i === 0 ? 'bg-amber-50/40' : ''}>
+                            <td className="py-2.5 pl-4 pr-2">
+                              <span
+                                className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-black shrink-0 ${
+                                  i === 0 ? 'bg-amber-400 text-amber-950' : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {i + 1}º
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {art.fotoUrl ? (
+                                  <img
+                                    src={art.fotoUrl}
+                                    alt={art.atletaNome}
+                                    className="w-8 h-8 rounded-full object-cover border border-[#00A878] shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
+                                    <User className="w-4 h-4" />
+                                  </div>
+                                )}
+                                <span className="font-bold text-[#17221D] truncate max-w-[190px]" title={art.atletaNome}>
+                                  {art.atletaNome}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2 text-slate-500 font-semibold truncate max-w-[130px]" title={art.escolaNome}>
+                              {art.escolaSigla || art.escolaNome}
+                            </td>
+                            <td className="py-2.5 pl-2 pr-4 text-right">
+                              <span className="px-2.5 py-1 rounded-lg bg-[#E8F7F1] text-[#087A5B] font-black text-xs tabular-nums">
+                                {art.gols}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               ))}
