@@ -99,6 +99,7 @@ export class JegdPdfGenerator {
     maxRaias?: number;
     filtroPares?: string[];
     provasFiltro?: string[];
+    incluirProvasSemInscritos?: boolean;
     tituloEtapaPersonalizado?: string;
   }): Promise<void> {
     return SumulaChamadaService.gerarCadernoPistaAtletismo(params);

@@ -3,7 +3,14 @@ import {
   removerAtletasDeEstruturaJson,
   sanitizarProvasAtletismo,
 } from '../src/lib/chaveamento-sync';
-import type { ProvaAtletismoBalizamento } from '../src/lib/chaveamento-service';
+import {
+  canonizarProvaAtletismo,
+  formatarNomeProvaAtletismo,
+  gerarBalizamentoAtletismo,
+  isProvaEmRaiasAtletismo,
+  isProvaSaltoAtletismo,
+  type ProvaAtletismoBalizamento,
+} from '../src/lib/chaveamento-service';
 
 const provasExemplo: ProvaAtletismoBalizamento[] = [
   {
@@ -131,5 +138,48 @@ assert.equal(jsonRes.estruturaJson?.includes('atl-valentina'), true);
 const vazioRes = sanitizarProvasAtletismo(provasExemplo, () => false);
 assert.equal(vazioRes.changed, true);
 assert.equal(vazioRes.provas.length, 0);
+
+// 4. Normalização e agrupamento de Salto em Distância no balizamento do Atletismo
+assert.equal(canonizarProvaAtletismo('Salto em Distância'), 'salto');
+assert.equal(canonizarProvaAtletismo(' salto '), 'salto');
+assert.equal(isProvaSaltoAtletismo('Salto em Distância'), true);
+assert.equal(isProvaSaltoAtletismo('100m'), false);
+assert.equal(isProvaEmRaiasAtletismo('salto'), false);
+assert.equal(formatarNomeProvaAtletismo('salto'), 'Salto em Distância');
+
+const balizamentoSalto = gerarBalizamentoAtletismo({
+  participantes: [
+    {
+      id: 'atl-1',
+      nome: 'JOÃO SALTO',
+      sigla: 'ESC1',
+      escolaId: 'esc-1',
+      escolaNome: 'Escola 1',
+      escolaSigla: 'ESC1',
+      statusHomologacao: 'VALIDADA',
+      alertas: [],
+      provas: ['salto', '100m'],
+    },
+    {
+      id: 'atl-2',
+      nome: 'MARIA SALTO',
+      sigla: 'ESC2',
+      escolaId: 'esc-2',
+      escolaNome: 'Escola 2',
+      escolaSigla: 'ESC2',
+      statusHomologacao: 'VALIDADA',
+      alertas: [],
+      provas: [' Salto em Distância '],
+    },
+  ],
+  seed: 'TEST_SALTO',
+  maxRaiasPorSerie: 5,
+});
+assert.equal(balizamentoSalto.length, 2);
+const provaSalto = balizamentoSalto.find((p) => canonizarProvaAtletismo(p.prova) === 'salto');
+assert.ok(provaSalto);
+assert.equal(provaSalto.provaEmRaias, false);
+assert.equal(provaSalto.series.length, 1);
+assert.equal(provaSalto.series[0].raias.length, 2);
 
 console.log('✅ chaveamento-sync.test.ts passed!');

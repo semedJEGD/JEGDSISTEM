@@ -33,6 +33,116 @@ export type ModoIntervaloCerimonia = 'MISTO' | 'ANIMACAO' | 'VIDEO';
 
 const TIPOS_MEDALHA_VALIDOS = new Set(['OURO', 'PRATA', 'BRONZE']);
 
+const ORDEM_CATEGORIA_PREMIACAO: Record<string, number> = {
+  PRE_MIRIM: 1,
+  MIRIM: 2,
+  INFANTIL: 3,
+  INFANTO: 4,
+  JUNIOR: 5,
+};
+
+const ORDEM_NAIPE_PREMIACAO: Record<string, number> = {
+  MASCULINO: 1,
+  FEMININO: 2,
+};
+
+const ORDEM_TIPO_MEDALHA: Record<string, number> = {
+  OURO: 1,
+  PRATA: 2,
+  BRONZE: 3,
+};
+
+export function ordemCategoriaPremiacao(categoria?: string | null): number {
+  const norm = normalizarTextoChave(categoria).replace(/\s+/g, '_').toUpperCase();
+  return ORDEM_CATEGORIA_PREMIACAO[norm] ?? 99;
+}
+
+export function ordemNaipePremiacao(sexo?: string | null): number {
+  const norm = normalizarTextoChave(sexo).toUpperCase();
+  if (norm === 'MASCULINO' || norm === 'M') return 1;
+  if (norm === 'FEMININO' || norm === 'F') return 2;
+  return ORDEM_NAIPE_PREMIACAO[norm] ?? 9;
+}
+
+export function ordemProvaPremiacao(prova?: string | null): number {
+  const p = normalizarTextoChave(prova);
+  if (!p) return 0;
+  if (p.includes('75')) return 1;
+  if (p.includes('1000') || p.includes('1.000')) return 5;
+  if (p.includes('100')) return 2;
+  if (p.includes('200')) return 3;
+  if (p.includes('400')) return 4;
+  if (p.includes('salto')) return 6;
+  return 50;
+}
+
+/**
+ * Comparador oficial para sequência de premiação:
+ * Modalidade (A-Z) -> Categoria (Pré-Mirim -> Júnior) -> Naipe (Masc -> Fem) -> Prova.
+ */
+export function compararPodiosCerimonia(a: PodioCerimoniaItem, b: PodioCerimoniaItem): number {
+  const modA = (a.modalidadeNome || a.modalidadeCodigo || '').trim();
+  const modB = (b.modalidadeNome || b.modalidadeCodigo || '').trim();
+  const diffMod = modA.localeCompare(modB, 'pt-BR', { sensitivity: 'base' });
+  if (diffMod !== 0) return diffMod;
+
+  const diffCat = ordemCategoriaPremiacao(a.categoria) - ordemCategoriaPremiacao(b.categoria);
+  if (diffCat !== 0) return diffCat;
+  const diffCatTxt = (a.categoria || '').localeCompare(b.categoria || '', 'pt-BR');
+  if (diffCatTxt !== 0) return diffCatTxt;
+
+  const diffNaipe = ordemNaipePremiacao(a.sexo) - ordemNaipePremiacao(b.sexo);
+  if (diffNaipe !== 0) return diffNaipe;
+
+  const diffProvaOrd = ordemProvaPremiacao(a.prova) - ordemProvaPremiacao(b.prova);
+  if (diffProvaOrd !== 0) return diffProvaOrd;
+  const diffProvaTxt = (a.prova || '').localeCompare(b.prova || '', 'pt-BR', { sensitivity: 'base' });
+  if (diffProvaTxt !== 0) return diffProvaTxt;
+
+  return (a.ordemOriginal || 0) - (b.ordemOriginal || 0);
+}
+
+/**
+ * Retorna uma nova fila de pódios ordenada por Modalidade -> Categoria -> Naipe -> Prova.
+ */
+export function ordenarFilaPodiosCerimonia(podios: PodioCerimoniaItem[]): PodioCerimoniaItem[] {
+  return [...podios].sort(compararPodiosCerimonia).map((item, idx) => ({
+    ...item,
+    ordemOriginal: idx + 1,
+  }));
+}
+
+/**
+ * Comparador oficial para medalhas individuais/nominais:
+ * Modalidade (A-Z) -> Categoria (Pré-Mirim -> Júnior) -> Naipe (Masc -> Fem) -> Prova -> Ouro/Prata/Bronze.
+ */
+export function compararMedalhasOficial(a: MedalhaEventoItem, b: MedalhaEventoItem): number {
+  const modA = (a.modalidadeNome || a.modalidadeCodigo || '').trim();
+  const modB = (b.modalidadeNome || b.modalidadeCodigo || '').trim();
+  const diffMod = modA.localeCompare(modB, 'pt-BR', { sensitivity: 'base' });
+  if (diffMod !== 0) return diffMod;
+
+  const diffCat = ordemCategoriaPremiacao(a.categoria) - ordemCategoriaPremiacao(b.categoria);
+  if (diffCat !== 0) return diffCat;
+  const diffCatTxt = (a.categoria || '').localeCompare(b.categoria || '', 'pt-BR');
+  if (diffCatTxt !== 0) return diffCatTxt;
+
+  const diffNaipe = ordemNaipePremiacao(a.sexo) - ordemNaipePremiacao(b.sexo);
+  if (diffNaipe !== 0) return diffNaipe;
+
+  const diffProvaOrd = ordemProvaPremiacao(a.prova) - ordemProvaPremiacao(b.prova);
+  if (diffProvaOrd !== 0) return diffProvaOrd;
+  const diffProvaTxt = (a.prova || '').localeCompare(b.prova || '', 'pt-BR', { sensitivity: 'base' });
+  if (diffProvaTxt !== 0) return diffProvaTxt;
+
+  const diffTipo =
+    (ORDEM_TIPO_MEDALHA[(a.tipo || '').toUpperCase()] ?? 9) -
+    (ORDEM_TIPO_MEDALHA[(b.tipo || '').toUpperCase()] ?? 9);
+  if (diffTipo !== 0) return diffTipo;
+
+  return (a.atletaNome || a.escolaNome || '').localeCompare(b.atletaNome || b.escolaNome || '', 'pt-BR');
+}
+
 function normalizarTextoChave(v?: string | null): string {
   return (v || '')
     .trim()
@@ -162,7 +272,8 @@ export function construirFilaPodiosCerimonia(
     idx++;
   }
 
-  return resultado;
+  const ordenados = ordenarFilaPodiosCerimonia(resultado);
+  return ordenados;
 }
 
 function chavePodioCerimonia(p: PodioCerimoniaItem): string {
@@ -181,7 +292,8 @@ function idsMedalhasPodio(p: PodioCerimoniaItem): string[] {
  */
 export function mesclarFilaCerimoniaComBanco(
   filaSalva: PodioCerimoniaItem[],
-  filaDoBanco: PodioCerimoniaItem[]
+  filaDoBanco: PodioCerimoniaItem[],
+  preservarOrdemManual = false
 ): PodioCerimoniaItem[] {
   const usadosBanco = new Set<string>();
   const atualizarDegrau = (
@@ -233,7 +345,71 @@ export function mesclarFilaCerimoniaComBanco(
       combinada.push(b);
     }
   }
-  return combinada;
+  return preservarOrdemManual ? combinada : ordenarFilaPodiosCerimonia(combinada);
+}
+
+const getCerimoniaStorageKeyV2 = (municipioId?: string) =>
+  `jegds_cerimonia_fila_v2_${municipioId || 'default'}`;
+
+const getCerimoniaStorageKeyV1 = (municipioId?: string) =>
+  `jegds_cerimonia_fila_v1_${municipioId || 'default'}`;
+
+export function carregarFilaCerimoniaPreferida(
+  municipioId: string | undefined,
+  filaDoBanco: PodioCerimoniaItem[]
+): { itens: PodioCerimoniaItem[]; queueCustomizada: boolean; ordemManual: boolean } {
+  if (typeof window === 'undefined') {
+    return { itens: filaDoBanco, queueCustomizada: false, ordemManual: false };
+  }
+  try {
+    const rawV2 = localStorage.getItem(getCerimoniaStorageKeyV2(municipioId));
+    if (rawV2) {
+      const parsedV2 = JSON.parse(rawV2);
+      if (parsedV2 && Array.isArray(parsedV2.itens) && parsedV2.itens.length > 0) {
+        const ordemManual = Boolean(parsedV2.ordemManual);
+        return {
+          itens: mesclarFilaCerimoniaComBanco(parsedV2.itens, filaDoBanco, ordemManual),
+          queueCustomizada: true,
+          ordemManual,
+        };
+      }
+    }
+    const rawV1 = localStorage.getItem(getCerimoniaStorageKeyV1(municipioId));
+    if (rawV1) {
+      const parsedV1 = JSON.parse(rawV1);
+      if (Array.isArray(parsedV1) && parsedV1.length > 0) {
+        // Migra filas antigas aplicando a organização oficial (Modalidade -> Categoria -> Naipe -> Prova)
+        return {
+          itens: mesclarFilaCerimoniaComBanco(parsedV1, filaDoBanco, false),
+          queueCustomizada: true,
+          ordemManual: false,
+        };
+      }
+    }
+  } catch {}
+  return { itens: filaDoBanco, queueCustomizada: false, ordemManual: false };
+}
+
+export function salvarFilaCerimoniaLocal(
+  municipioId: string | undefined,
+  itens: PodioCerimoniaItem[],
+  ordemManual: boolean
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      getCerimoniaStorageKeyV2(municipioId),
+      JSON.stringify({ ordemManual, itens })
+    );
+  } catch {}
+}
+
+export function limparFilaCerimoniaLocal(municipioId: string | undefined): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(getCerimoniaStorageKeyV2(municipioId));
+    localStorage.removeItem(getCerimoniaStorageKeyV1(municipioId));
+  } catch {}
 }
 
 /**

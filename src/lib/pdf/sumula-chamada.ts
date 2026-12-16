@@ -1,13 +1,18 @@
 import { jsPDF } from 'jspdf';
 import { Escola, Atleta, ModalidadeConfig } from '@/types/jegd';
 import { ChaveamentoEventoItem, PartidaEventoItem } from '@/types/eventos';
+import { PROVAS_ATLETISMO_POR_CATEGORIA, CategoriaEtariaJEGDS } from '@/services/jegds-rules';
 import {
   FaseAtletismo,
   ParticipanteChaveamento,
   ProvaAtletismoBalizamento,
   RaiaAtletismo,
   SerieAtletismo,
+  canonizarProvaAtletismo,
+  formatarNomeProvaAtletismo,
   gerarBalizamentoAtletismo,
+  isProvaEmRaiasAtletismo,
+  isProvaSaltoAtletismo,
 } from '@/lib/chaveamento-service';
 import { sanitizarProvaAtletismo } from '@/lib/chaveamento-sync';
 import { criarDocumentoA4, CORES_JEGD, abrirPdfNovaGuia } from './pdf-types';
@@ -2570,6 +2575,17 @@ export class SumulaChamadaService {
       [],
       { isModeloManual: true }
     );
+    if (detectarTipoModalidade(modalidadeNome) === 'ATLETISMO') {
+      doc.addPage();
+      this.desenharFolhaSaltoAtletismo(doc, {
+        categoria: categoria === 'LIVRE' ? 'INFANTIL' : categoria,
+        sexo: sexo === 'MASC / FEM' ? 'MASCULINO / FEMININO' : sexo,
+        dataEvento: dataJogo,
+        etapaTitulo: 'MODELO MANUAL EM BRANCO — SALTO EM DISTÂNCIA (3 TENTATIVAS)',
+        subtituloEtapa: 'Folha pautada oficial para arbitragem de campo — 3 saltos por atleta e apuração de melhor marca',
+        raias: Array.from({ length: 12 }, (_, idx) => ({ raia: idx + 1 })),
+      });
+    }
     aplicarRodapePaginado(doc, `JEGDS 2026 • Súmula Manual • ${modalidadeNome}`);
     const modSafe = modalidadeNome.replace(/[^a-zA-Z0-9]/g, '_');
     abrirPdfNovaGuia(doc, `MODELO_MANUAL_SUMULA_${modSafe}_JEGDS2026.pdf`);
@@ -2643,6 +2659,396 @@ export class SumulaChamadaService {
     if (p.includes('400')) return 4;
     if (p.includes('salto')) return 6;
     return 99;
+  }
+
+  private static desenharRodapeAtletismo(
+    doc: jsPDF,
+    params: {
+      yAtual: number;
+      margin: number;
+      contentWidth: number;
+      rightEdge: number;
+      pageHeight: number;
+      ehDecisiva: boolean;
+      modoCampo?: boolean;
+      vagasDiretas?: number;
+      podio?: ProvaAtletismoBalizamento['podio'];
+    }
+  ): void {
+    const { yAtual, margin, contentWidth, rightEdge, pageHeight, ehDecisiva, modoCampo = false } = params;
+    const boxConclusaoY = Math.max(yAtual + 4, pageHeight - (ehDecisiva ? 76 : 68));
+    if (ehDecisiva) {
+      doc.setFillColor(255, 251, 235);
+      doc.setDrawColor(...CORES_JEGD.destaqueOuro);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(margin, boxConclusaoY, contentWidth, 27, 1.5, 1.5, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(146, 64, 14);
+      doc.text(
+        modoCampo
+          ? 'CONCLUSÃO DO SALTO & PÓDIO OFICIAL (PREENCHER NA ARENA / HOMOLOGAÇÃO FINAL):'
+          : 'CONCLUSÃO DA PROVA & PÓDIO OFICIAL (PREENCHER NA PISTA / HOMOLOGAÇÃO FINAL):',
+        margin + 3.5,
+        boxConclusaoY + 5.2
+      );
+
+      const linhasPodio = [
+        {
+          rotulo: '1º LUGAR (OURO):',
+          val: params.podio?.ouro
+            ? `${params.podio.ouro.atletaNome} (${params.podio.ouro.escolaSigla})${params.podio.ouro.marca ? ` - ${params.podio.ouro.marca}` : ''}`
+            : '',
+          py: boxConclusaoY + 11.2,
+        },
+        {
+          rotulo: '2º LUGAR (PRATA):',
+          val: params.podio?.prata
+            ? `${params.podio.prata.atletaNome} (${params.podio.prata.escolaSigla})${params.podio.prata.marca ? ` - ${params.podio.prata.marca}` : ''}`
+            : '',
+          py: boxConclusaoY + 17.4,
+        },
+        {
+          rotulo: '3º LUGAR (BRONZE):',
+          val: params.podio?.bronze
+            ? `${params.podio.bronze.atletaNome} (${params.podio.bronze.escolaSigla})${params.podio.bronze.marca ? ` - ${params.podio.bronze.marca}` : ''}`
+            : '',
+          py: boxConclusaoY + 23.6,
+        },
+      ];
+
+      linhasPodio.forEach((lp) => {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.6);
+        doc.setTextColor(...CORES_JEGD.escuro);
+        doc.text(lp.rotulo, margin + 3.5, lp.py);
+        if (lp.val) {
+          doc.setTextColor(...CORES_JEGD.primaria);
+          doc.text(ajustarTexto(doc, lp.val.toUpperCase(), 145), margin + 35, lp.py);
+        } else {
+          doc.setDrawColor(...CORES_JEGD.grafite);
+          doc.setLineWidth(0.2);
+          doc.line(margin + 35, lp.py + 0.5, margin + 120, lp.py + 0.5);
+          doc.setFont('helvetica', 'normal');
+          doc.text('Escola:', margin + 123, lp.py);
+          doc.line(margin + 134, lp.py + 0.5, margin + 162, lp.py + 0.5);
+          doc.text('Marca:', margin + 164, lp.py);
+          doc.line(margin + 174, lp.py + 0.5, rightEdge - 3.5, lp.py + 0.5);
+        }
+      });
+    } else {
+      doc.setFillColor(...CORES_JEGD.fundoCinza);
+      doc.setDrawColor(...CORES_JEGD.borda);
+      doc.setLineWidth(0.25);
+      doc.roundedRect(margin, boxConclusaoY, contentWidth, 21, 1.2, 1.2, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.8);
+      doc.setTextColor(...CORES_JEGD.escuro);
+      doc.text(
+        `CLASSIFICADOS DESTA BATERIA PARA A PRÓXIMA FOLHA${params.vagasDiretas ? ` (AVANÇAM ${params.vagasDiretas} DIRETO(S) + MELHORES TEMPOS)` : ''}:`,
+        margin + 3.5,
+        boxConclusaoY + 5.2
+      );
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.text('1º Classif. (Q): _______________________________________   Raia/Marca: ____________', margin + 3.5, boxConclusaoY + 11);
+      doc.text('2º Classif. (Q): _______________________________________   Raia/Marca: ____________', margin + 3.5, boxConclusaoY + 15.2);
+      doc.text('3º Classif. (Q/q): _____________________________________   Raia/Marca: ____________', margin + 3.5, boxConclusaoY + 19.4);
+    }
+
+    const obsY = boxConclusaoY + (ehDecisiva ? 29.5 : 23.5);
+    const signY = pageHeight - 22;
+    const obsH = Math.max(11, signY - 9 - obsY);
+    if (obsH >= 11) {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(...CORES_JEGD.bordaSuave);
+      doc.setLineWidth(0.2);
+      doc.roundedRect(margin, obsY, contentWidth, obsH, 1, 1, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.0);
+      doc.setTextColor(...CORES_JEGD.escuro);
+      doc.text(
+        modoCampo ? 'OCORRÊNCIAS / OBSERVAÇÕES DE CAMPO (SALTO):' : 'OCORRÊNCIAS / OBSERVAÇÕES DE PISTA:',
+        margin + 3,
+        obsY + 4.2
+      );
+      doc.setDrawColor(...CORES_JEGD.borda);
+      doc.line(margin + (modoCampo ? 66 : 54), obsY + 4.5, rightEdge - 3, obsY + 4.5);
+      if (obsH >= 16) {
+        doc.line(margin + 3, obsY + 10.2, rightEdge - 3, obsY + 10.2);
+      }
+    }
+
+    const colSW = (contentWidth - 8) / 3;
+    const assinaturas = modoCampo
+      ? [
+          { cargo: 'Árbitro de Campo / Salto', sub: 'Nome legível e assinatura' },
+          { cargo: 'Medidor / Trena Oficial', sub: 'Conferência das tentativas' },
+          { cargo: 'Coordenação / Mesa SEMED', sub: 'Homologação da etapa' },
+        ]
+      : [
+          { cargo: 'Árbitro de Partida / Pista', sub: 'Nome legível e assinatura' },
+          { cargo: 'Cronometrista Chefe', sub: 'Conferência de marcas' },
+          { cargo: 'Coordenação / Mesa SEMED', sub: 'Homologação da etapa' },
+        ];
+    assinaturas.forEach((ass, idx) => {
+      const sx = margin + idx * (colSW + 4);
+      doc.setDrawColor(...CORES_JEGD.grafite);
+      doc.setLineWidth(0.25);
+      doc.line(sx + 3, signY, sx + colSW - 3, signY);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.4);
+      doc.setTextColor(...CORES_JEGD.escuro);
+      doc.text(ass.cargo, sx + colSW / 2, signY + 3.5, { align: 'center' });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(5.2);
+      doc.setTextColor(...CORES_JEGD.textoMuted);
+      doc.text(ass.sub, sx + colSW / 2, signY + 6.2, { align: 'center' });
+    });
+  }
+
+  /**
+   * Desenha uma folha oficial de Salto em Distância (Prova de Campo — 3 tentativas + melhor marca).
+   */
+  private static desenharFolhaSaltoAtletismo(
+    doc: jsPDF,
+    params: {
+      categoria: string;
+      sexo: string;
+      dataEvento: string;
+      etapaTitulo: string;
+      subtituloEtapa: string;
+      raias: Array<Partial<RaiaAtletismo> & { raia: number }>;
+      podio?: ProvaAtletismoBalizamento['podio'];
+    }
+  ): void {
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 10;
+    const contentWidth = pageWidth - margin * 2;
+    const rightEdge = margin + contentWidth;
+
+    let y = 9;
+
+    const headerH = 21;
+    doc.setFillColor(15, 37, 64);
+    doc.roundedRect(margin, y, contentWidth, headerH, 1.5, 1.5, 'F');
+    doc.setFillColor(...CORES_JEGD.destaqueOuro);
+    doc.rect(margin, y + headerH - 0.9, contentWidth, 0.9, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.6);
+    doc.text('JEGDS 2026 • SÚMULA OFICIAL DE SALTO EM DISTÂNCIA — ATLETISMO', pageWidth / 2, y + 6.5, { align: 'center' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.0);
+    doc.setTextColor(240, 244, 248);
+    doc.text(
+      'PREFEITURA DE GONÇALVES DIAS - MA  •  SECRETARIA MUNICIPAL DE EDUCAÇÃO (SEMED)  •  ARBITRAGEM DE CAMPO (SALTO)',
+      pageWidth / 2,
+      y + 11.8,
+      { align: 'center' }
+    );
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(255, 240, 196);
+    doc.text(
+      `FAIXA ETÁRIA: ${formatarFaixaEtaria(params.categoria)}   •   NAIPE: ${params.sexo.toUpperCase()}   •   PROVA: SALTO EM DISTÂNCIA`,
+      pageWidth / 2,
+      y + 17.5,
+      { align: 'center' }
+    );
+
+    y += headerH + 2.5;
+
+    const boxEtapaH = 14.5;
+    doc.setFillColor(255, 251, 235);
+    doc.setDrawColor(...CORES_JEGD.destaqueOuro);
+    doc.setLineWidth(0.28);
+    doc.roundedRect(margin, y, contentWidth, boxEtapaH, 1.2, 1.2, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(146, 64, 14);
+    doc.text(params.etapaTitulo.toUpperCase(), margin + 3.5, y + 5.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(...CORES_JEGD.grafite);
+    doc.text(ajustarTexto(doc, params.subtituloEtapa, contentWidth - 55), margin + 3.5, y + 10.2);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(...CORES_JEGD.escuro);
+    doc.text(`DATA: ${params.dataEvento}`, rightEdge - 48, y + 5.5);
+    doc.text('HORA INÍCIO: ____:____', rightEdge - 48, y + 10.2);
+
+    y += boxEtapaH + 2.5;
+
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(...CORES_JEGD.bordaSuave);
+    doc.setLineWidth(0.2);
+    doc.roundedRect(margin, y, contentWidth, 7.5, 1, 1, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.0);
+    doc.setTextColor(...CORES_JEGD.escuro);
+    doc.text('MEDIÇÃO: ( ) Trena Oficial (m/cm)', margin + 3, y + 4.8);
+    doc.text('TÁBUA / ZONA: ______', margin + 62, y + 4.8);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...CORES_JEGD.grafite);
+    doc.text(
+      'Legenda: X = Salto Queimado (Nulo)  |  — = Passou  |  DNS = Não saltou  |  NM = Sem marca',
+      rightEdge - 3,
+      y + 4.8,
+      { align: 'right' }
+    );
+
+    y += 9.5;
+
+    // Tabela de Salto em Distância (soma exata = 190mm)
+    const cols = [
+      { key: 'ord', label: 'ORD.', x: margin + 0, w: 11, align: 'center' as const },
+      { key: 'peito', label: 'PEITO', x: margin + 11, w: 13, align: 'center' as const },
+      { key: 'nome', label: 'ESTUDANTE-ATLETA', x: margin + 24, w: 52, align: 'left' as const },
+      { key: 'escola', label: 'ESCOLA', x: margin + 76, w: 30, align: 'left' as const },
+      { key: 's1', label: '1º SALTO', x: margin + 106, w: 17, align: 'center' as const },
+      { key: 's2', label: '2º SALTO', x: margin + 123, w: 17, align: 'center' as const },
+      { key: 's3', label: '3º SALTO', x: margin + 140, w: 17, align: 'center' as const },
+      { key: 'melhor', label: 'MELHOR', x: margin + 157, w: 18, align: 'center' as const },
+      { key: 'pos', label: 'POS.', x: margin + 175, w: 15, align: 'center' as const },
+    ];
+
+    const desenharHeaderTabela = () => {
+      const thH = 7.2;
+      doc.setFillColor(...CORES_JEGD.escuro);
+      doc.rect(margin, y, contentWidth, thH, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.2);
+      doc.setTextColor(255, 255, 255);
+      cols.forEach((c, idx) => {
+        if (idx > 0) {
+          doc.setDrawColor(51, 65, 85);
+          doc.setLineWidth(0.15);
+          doc.line(c.x, y, c.x, y + thH);
+        }
+        if (c.align === 'center') {
+          doc.text(c.label, c.x + c.w / 2, y + 4.8, { align: 'center' });
+        } else {
+          doc.text(c.label, c.x + 2.0, y + 4.8);
+        }
+      });
+      y += thH;
+    };
+
+    desenharHeaderTabela();
+
+    const totalLinhas = params.raias.length;
+    const rowH = totalLinhas <= 6 ? 13.5 : totalLinhas <= 10 ? 10.5 : 8.2;
+    const limiteTabelaY = pageHeight - 82;
+
+    params.raias.forEach((r, idx) => {
+      if (y + rowH > limiteTabelaY) {
+        doc.addPage();
+        y = 14;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(...CORES_JEGD.primaria);
+        doc.text(
+          `CONTINUAÇÃO • ${formatarFaixaEtaria(params.categoria)} • ${params.sexo} • SALTO EM DISTÂNCIA (${params.etapaTitulo})`,
+          margin,
+          y
+        );
+        y += 4;
+        desenharHeaderTabela();
+      }
+
+      doc.setFillColor(...(idx % 2 === 1 ? CORES_JEGD.fundoZebra : [255, 255, 255] as [number, number, number]));
+      doc.rect(margin, y, contentWidth, rowH, 'F');
+      doc.setDrawColor(...CORES_JEGD.bordaSuave);
+      doc.setLineWidth(0.2);
+      doc.rect(margin, y, contentWidth, rowH, 'S');
+      cols.forEach((c, cIdx) => {
+        if (cIdx > 0) doc.line(c.x, y, c.x, y + rowH);
+      });
+
+      const midY = y + rowH / 2 + 1.2;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.0);
+      doc.setTextColor(...CORES_JEGD.primaria);
+      doc.text(`#${r.raia}`, cols[0].x + cols[0].w / 2, midY, { align: 'center' });
+
+      doc.setDrawColor(...CORES_JEGD.borda);
+      doc.setLineWidth(0.22);
+      const bw = 8.5;
+      const bh = Math.min(rowH - 3.5, 6);
+      doc.rect(cols[1].x + (cols[1].w - bw) / 2, y + (rowH - bh) / 2, bw, bh, 'S');
+
+      if (r.atletaNome) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        doc.setTextColor(...CORES_JEGD.escuro);
+        doc.text(ajustarTexto(doc, r.atletaNome.toUpperCase(), cols[2].w - 3.5), cols[2].x + 2.0, midY);
+      } else {
+        doc.setDrawColor(...CORES_JEGD.borda);
+        doc.line(cols[2].x + 2.0, y + rowH - 3, cols[2].x + cols[2].w - 2.0, y + rowH - 3);
+      }
+
+      if (r.escolaNome || r.escolaSigla) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.7);
+        doc.setTextColor(...CORES_JEGD.grafite);
+        doc.text(ajustarTexto(doc, (r.escolaSigla || r.escolaNome || '').toUpperCase(), cols[3].w - 3.5), cols[3].x + 2.0, midY);
+      } else {
+        doc.setDrawColor(...CORES_JEGD.borda);
+        doc.line(cols[3].x + 2.0, y + rowH - 3, cols[3].x + cols[3].w - 2.0, y + rowH - 3);
+      }
+
+      // Linhas pautadas para 1º, 2º e 3º saltos
+      [4, 5, 6].forEach((cIdx) => {
+        doc.setDrawColor(...CORES_JEGD.borda);
+        doc.line(cols[cIdx].x + 2.2, y + rowH - 3, cols[cIdx].x + cols[cIdx].w - 2.2, y + rowH - 3);
+      });
+
+      // Melhor marca (se já lançada no sistema)
+      if (r.marca) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(...CORES_JEGD.escuro);
+        doc.text(r.marca, cols[7].x + cols[7].w / 2, midY, { align: 'center' });
+      } else {
+        doc.setDrawColor(...CORES_JEGD.borda);
+        doc.line(cols[7].x + 2.2, y + rowH - 3, cols[7].x + cols[7].w - 2.2, y + rowH - 3);
+      }
+
+      // Posição
+      if (r.posicao) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(...CORES_JEGD.primaria);
+        doc.text(`${r.posicao}º`, cols[8].x + cols[8].w / 2, midY, { align: 'center' });
+      } else {
+        doc.setDrawColor(...CORES_JEGD.borda);
+        doc.line(cols[8].x + 3.0, y + rowH - 3, cols[8].x + cols[8].w - 3.0, y + rowH - 3);
+      }
+
+      y += rowH;
+    });
+
+    this.desenharRodapeAtletismo(doc, {
+      yAtual: y,
+      margin,
+      contentWidth,
+      rightEdge,
+      pageHeight,
+      ehDecisiva: true,
+      modoCampo: true,
+      podio: params.podio,
+    });
   }
 
   /**
@@ -2908,121 +3314,16 @@ export class SumulaChamadaService {
       y += 4;
     }
 
-    // 5. Quadro de Conclusão (Classificados na Eliminatória OU Pódio 1º/2º/3º na Final)
-    const boxConclusaoY = Math.max(y + 4, pageHeight - (ehDecisiva ? 76 : 68));
-    if (ehDecisiva) {
-      doc.setFillColor(255, 251, 235);
-      doc.setDrawColor(...CORES_JEGD.destaqueOuro);
-      doc.setLineWidth(0.35);
-      doc.roundedRect(margin, boxConclusaoY, contentWidth, 27, 1.5, 1.5, 'FD');
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.2);
-      doc.setTextColor(146, 64, 14);
-      doc.text('CONCLUSÃO DA PROVA & PÓDIO OFICIAL (PREENCHER NA PISTA / HOMOLOGAÇÃO FINAL):', margin + 3.5, boxConclusaoY + 5.2);
-
-      const linhasPodio = [
-        {
-          rotulo: '1º LUGAR (OURO):',
-          val: params.podio?.ouro
-            ? `${params.podio.ouro.atletaNome} (${params.podio.ouro.escolaSigla})${params.podio.ouro.marca ? ` - ${params.podio.ouro.marca}` : ''}`
-            : '',
-          py: boxConclusaoY + 11.2,
-        },
-        {
-          rotulo: '2º LUGAR (PRATA):',
-          val: params.podio?.prata
-            ? `${params.podio.prata.atletaNome} (${params.podio.prata.escolaSigla})${params.podio.prata.marca ? ` - ${params.podio.prata.marca}` : ''}`
-            : '',
-          py: boxConclusaoY + 17.4,
-        },
-        {
-          rotulo: '3º LUGAR (BRONZE):',
-          val: params.podio?.bronze
-            ? `${params.podio.bronze.atletaNome} (${params.podio.bronze.escolaSigla})${params.podio.bronze.marca ? ` - ${params.podio.bronze.marca}` : ''}`
-            : '',
-          py: boxConclusaoY + 23.6,
-        },
-      ];
-
-      linhasPodio.forEach((lp) => {
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.6);
-        doc.setTextColor(...CORES_JEGD.escuro);
-        doc.text(lp.rotulo, margin + 3.5, lp.py);
-        if (lp.val) {
-          doc.setTextColor(...CORES_JEGD.primaria);
-          doc.text(ajustarTexto(doc, lp.val.toUpperCase(), 145), margin + 35, lp.py);
-        } else {
-          doc.setDrawColor(...CORES_JEGD.grafite);
-          doc.setLineWidth(0.2);
-          doc.line(margin + 35, lp.py + 0.5, margin + 120, lp.py + 0.5);
-          doc.setFont('helvetica', 'normal');
-          doc.text('Escola:', margin + 123, lp.py);
-          doc.line(margin + 134, lp.py + 0.5, margin + 162, lp.py + 0.5);
-          doc.text('Marca:', margin + 164, lp.py);
-          doc.line(margin + 174, lp.py + 0.5, rightEdge - 3.5, lp.py + 0.5);
-        }
-      });
-    } else {
-      doc.setFillColor(...CORES_JEGD.fundoCinza);
-      doc.setDrawColor(...CORES_JEGD.borda);
-      doc.setLineWidth(0.25);
-      doc.roundedRect(margin, boxConclusaoY, contentWidth, 21, 1.2, 1.2, 'FD');
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.8);
-      doc.setTextColor(...CORES_JEGD.escuro);
-      doc.text(
-        `CLASSIFICADOS DESTA BATERIA PARA A PRÓXIMA FOLHA${params.vagasDiretas ? ` (AVANÇAM ${params.vagasDiretas} DIRETO(S) + MELHORES TEMPOS)` : ''}:`,
-        margin + 3.5,
-        boxConclusaoY + 5.2
-      );
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.5);
-      doc.text('1º Classif. (Q): _______________________________________   Raia/Marca: ____________', margin + 3.5, boxConclusaoY + 11);
-      doc.text('2º Classif. (Q): _______________________________________   Raia/Marca: ____________', margin + 3.5, boxConclusaoY + 15.2);
-      doc.text('3º Classif. (Q/q): _____________________________________   Raia/Marca: ____________', margin + 3.5, boxConclusaoY + 19.4);
-    }
-
-    // 6. Ocorrências + Assinaturas
-    const obsY = boxConclusaoY + (ehDecisiva ? 29.5 : 23.5);
-    const signY = pageHeight - 22;
-    const obsH = Math.max(11, signY - 9 - obsY);
-    if (obsH >= 11) {
-      doc.setFillColor(255, 255, 255);
-      doc.setDrawColor(...CORES_JEGD.bordaSuave);
-      doc.setLineWidth(0.2);
-      doc.roundedRect(margin, obsY, contentWidth, obsH, 1, 1, 'FD');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.0);
-      doc.setTextColor(...CORES_JEGD.escuro);
-      doc.text('OCORRÊNCIAS / OBSERVAÇÕES DE PISTA:', margin + 3, obsY + 4.2);
-      doc.setDrawColor(...CORES_JEGD.borda);
-      doc.line(margin + 54, obsY + 4.5, rightEdge - 3, obsY + 4.5);
-      if (obsH >= 16) {
-        doc.line(margin + 3, obsY + 10.2, rightEdge - 3, obsY + 10.2);
-      }
-    }
-
-    const colSW = (contentWidth - 8) / 3;
-    [
-      { cargo: 'Árbitro de Partida / Pista', sub: 'Nome legível e assinatura' },
-      { cargo: 'Cronometrista Chefe', sub: 'Conferência de marcas' },
-      { cargo: 'Coordenação / Mesa SEMED', sub: 'Homologação da etapa' },
-    ].forEach((ass, idx) => {
-      const sx = margin + idx * (colSW + 4);
-      doc.setDrawColor(...CORES_JEGD.grafite);
-      doc.setLineWidth(0.25);
-      doc.line(sx + 3, signY, sx + colSW - 3, signY);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.4);
-      doc.setTextColor(...CORES_JEGD.escuro);
-      doc.text(ass.cargo, sx + colSW / 2, signY + 3.5, { align: 'center' });
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(5.2);
-      doc.setTextColor(...CORES_JEGD.textoMuted);
-      doc.text(ass.sub, sx + colSW / 2, signY + 6.2, { align: 'center' });
+    this.desenharRodapeAtletismo(doc, {
+      yAtual: y,
+      margin,
+      contentWidth,
+      rightEdge,
+      pageHeight,
+      ehDecisiva,
+      modoCampo: false,
+      vagasDiretas: params.vagasDiretas,
+      podio: params.podio,
     });
   }
 
@@ -3038,6 +3339,7 @@ export class SumulaChamadaService {
     maxRaias?: number;
     filtroPares?: string[];
     provasFiltro?: string[];
+    incluirProvasSemInscritos?: boolean;
     tituloEtapaPersonalizado?: string;
   }): Promise<void> {
     const doc = criarDocumentoA4('portrait');
@@ -3045,15 +3347,10 @@ export class SumulaChamadaService {
     const dataEvento = new Date(params.modalidade.dataEvento).toLocaleDateString('pt-BR');
     const filtroParesSet =
       Array.isArray(params.filtroPares) ? new Set(params.filtroPares) : null;
-    const normProva = (s: string) =>
-      (s || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim();
+    const normProva = canonizarProvaAtletismo;
     const provasFiltroSet =
       Array.isArray(params.provasFiltro) && params.provasFiltro.length > 0
-        ? new Set(params.provasFiltro.map(normProva))
+        ? new Set(params.provasFiltro.map(normProva).filter(Boolean))
         : null;
 
     // 1. Montar blocos ordenados por Categoria (Pré-Mirim -> Júnior) -> Naipe (Masc -> Fem)
@@ -3071,6 +3368,14 @@ export class SumulaChamadaService {
         paresSet.set(k, { categoria: ch.categoria, sexo: ch.sexo });
       }
     });
+    if (params.incluirProvasSemInscritos && filtroParesSet) {
+      filtroParesSet.forEach((k) => {
+        const [categoria, sexo] = k.split('__');
+        if (categoria && sexo && !paresSet.has(k)) {
+          paresSet.set(k, { categoria, sexo });
+        }
+      });
+    }
 
     const paresOrdenados = Array.from(paresSet.values()).sort((a, b) => {
       const dCat = ordemCategoria(a.categoria) - ordemCategoria(b.categoria);
@@ -3229,6 +3534,60 @@ export class SumulaChamadaService {
         });
       }
 
+      if (params.incluirProvasSemInscritos) {
+        const provasPermitidasCat =
+          PROVAS_ATLETISMO_POR_CATEGORIA[par.categoria as CategoriaEtariaJEGDS] || [];
+        const presentesNorm = new Set(provasBloco.map((pr) => normProva(pr.prova)));
+        for (const pPerm of provasPermitidasCat) {
+          const pNorm = normProva(pPerm);
+          if (provasFiltroSet && !provasFiltroSet.has(pNorm)) continue;
+          if (presentesNorm.has(pNorm)) continue;
+
+          const emRaias = isProvaEmRaiasAtletismo(pPerm);
+          const qtdLinhasBlank = emRaias ? maxRaias : 10;
+          const raiasEmBranco: RaiaAtletismo[] = Array.from({ length: qtdLinhasBlank }, (_, idx) => ({
+            raia: idx + 1,
+            atletaId: '',
+            atletaNome: '',
+            escolaId: '',
+            escolaNome: '',
+            escolaSigla: '',
+            marca: '',
+            posicao: null,
+            classificado: false,
+            tipoClassificacao: null,
+          }));
+          const serieBlank: SerieAtletismo = {
+            numero: 1,
+            nome: isProvaSaltoAtletismo(pPerm)
+              ? 'Grupo Único — Em Branco'
+              : 'Final Direta — Em Branco',
+            fase: 'Final Direta',
+            vagasDiretas: Math.min(3, qtdLinhasBlank),
+            raias: raiasEmBranco,
+          };
+          provasBloco.push({
+            prova: pPerm,
+            provaEmRaias: emRaias,
+            maxRaias,
+            series: [serieBlank],
+            fases: [
+              {
+                numero: 1,
+                nome: 'Final Direta',
+                tipo: 'FINAL',
+                maxRaias,
+                vagasPorTempo: 0,
+                series: [serieBlank],
+              },
+            ],
+            finalizada: false,
+            podio: null,
+          });
+          presentesNorm.add(pNorm);
+        }
+      }
+
       if (provasBloco.length > 0) {
         provasBloco = [...provasBloco].sort(
           (a, b) =>
@@ -3240,19 +3599,41 @@ export class SumulaChamadaService {
     }
 
     if (blocos.length === 0) {
-      this.desenharFolhaPistaAtletismo(doc, {
-        categoria: 'MIRIM',
-        sexo: 'MASCULINO',
-        prova: '100m',
-        dataEvento,
-        etapaTitulo: 'MODELO DE PISTA EM BRANCO — 5 RAIAS',
-        subtituloEtapa: 'Nenhum atleta inscrito em Atletismo até o momento — folha modelo para uso na pista',
-        tipoFolha: 'FINAL',
-        provaEmRaias: true,
-        raias: [1, 2, 3, 4, 5].map((n) => ({ raia: n })),
+      const provasModelo =
+        provasFiltroSet && provasFiltroSet.size > 0
+          ? Array.from(provasFiltroSet).sort(
+              (a, b) => this.ordemProvaAtletismo(a) - this.ordemProvaAtletismo(b)
+            )
+          : ['100m', 'salto'];
+
+      provasModelo.forEach((pMod, idx) => {
+        if (idx > 0) doc.addPage();
+        if (isProvaSaltoAtletismo(pMod)) {
+          this.desenharFolhaSaltoAtletismo(doc, {
+            categoria: 'INFANTIL',
+            sexo: 'MASCULINO',
+            dataEvento,
+            etapaTitulo: 'MODELO DE SALTO EM DISTÂNCIA EM BRANCO',
+            subtituloEtapa: 'Nenhum atleta inscrito nesta seleção — folha modelo oficial para arena de salto (3 tentativas)',
+            raias: Array.from({ length: 10 }, (_, n) => ({ raia: n + 1 })),
+          });
+        } else {
+          const emRaias = isProvaEmRaiasAtletismo(pMod);
+          this.desenharFolhaPistaAtletismo(doc, {
+            categoria: 'MIRIM',
+            sexo: 'MASCULINO',
+            prova: formatarNomeProvaAtletismo(pMod),
+            dataEvento,
+            etapaTitulo: emRaias ? `MODELO DE PISTA EM BRANCO — ${maxRaias} RAIAS` : 'MODELO EM BRANCO — GRUPO ÚNICO',
+            subtituloEtapa: 'Nenhum atleta inscrito nesta seleção — folha modelo para uso na pista',
+            tipoFolha: 'FINAL',
+            provaEmRaias: emRaias,
+            raias: Array.from({ length: emRaias ? maxRaias : 10 }, (_, n) => ({ raia: n + 1 })),
+          });
+        }
       });
-      aplicarRodapePaginado(doc, 'JEGDS 2026 • Caderno Oficial de Pista & Raias — Atletismo');
-      abrirPdfNovaGuia(doc, 'CADERNO_PISTA_RAIAS_ATLETISMO_JEGDS2026.pdf');
+      aplicarRodapePaginado(doc, 'JEGDS 2026 • Caderno Oficial de Pista & Salto — Atletismo');
+      abrirPdfNovaGuia(doc, 'CADERNO_PISTA_SALTO_ATLETISMO_JEGDS2026.pdf');
       return;
     }
 
@@ -3266,7 +3647,7 @@ export class SumulaChamadaService {
 
     const contextosPorPagina: Record<number, string> = {};
     for (let p = 1; p <= paginasIndice; p++) {
-      contextosPorPagina[p] = 'Atletismo • Índice Geral de Provas e Raias';
+      contextosPorPagina[p] = 'Atletismo • Índice Geral de Provas (Pista & Salto)';
     }
 
     const indiceProvas: {
@@ -3287,7 +3668,11 @@ export class SumulaChamadaService {
     for (const bloco of blocos) {
       for (const pr of bloco.provas) {
         seqProva++;
-        const provaEmRaias = pr.provaEmRaias ?? (pr.prova.toLowerCase().includes('salto') || pr.prova.toLowerCase().includes('1000') ? false : true);
+        const ehSalto = isProvaSaltoAtletismo(pr.prova);
+        const provaLabel = formatarNomeProvaAtletismo(pr.prova);
+        const provaEmRaias = ehSalto
+          ? false
+          : pr.provaEmRaias ?? isProvaEmRaiasAtletismo(pr.prova);
         const fases: FaseAtletismo[] =
           Array.isArray(pr.fases) && pr.fases.length > 0
             ? pr.fases
@@ -3304,13 +3689,44 @@ export class SumulaChamadaService {
 
         const faseInicial = fases[0];
         const faseFinalExistente = fases.find((f) => f.tipo === 'FINAL' && f.numero > 1);
-        const totalAtletasProva = faseInicial.series.reduce((acc, s) => acc + s.raias.length, 0);
+        const raiasTodasIni = faseInicial.series.flatMap((s) => s.raias || []);
+        const totalAtletasProva = raiasTodasIni.filter((r) => Boolean(r.atletaId || r.atletaNome)).length;
         const qtdBateriasIni = faseInicial.series.length;
 
         let paginaInicialProva = 0;
 
-        // Caso A: Final Direta (1 bateria única ou prova sem raias)
-        if (faseInicial.tipo === 'FINAL' || qtdBateriasIni <= 1 || !provaEmRaias) {
+        // Caso S: Salto em Distância (Prova de Campo — 3 tentativas + melhor marca)
+        if (ehSalto) {
+          doc.addPage();
+          const pIni = doc.getNumberOfPages();
+          paginaInicialProva = pIni;
+          const participantesSalto =
+            raiasTodasIni.length > 0
+              ? raiasTodasIni.map((r, idx) => ({ ...r, raia: idx + 1 }))
+              : Array.from({ length: 10 }, (_, idx) => ({ raia: idx + 1 }));
+
+          this.desenharFolhaSaltoAtletismo(doc, {
+            categoria: bloco.categoria,
+            sexo: bloco.sexo,
+            dataEvento,
+            etapaTitulo:
+              totalAtletasProva > 0
+                ? 'FINAL DIRETA — SALTO EM DISTÂNCIA (DISPUTA DE MEDALHAS)'
+                : 'SALTO EM DISTÂNCIA — FOLHA EM BRANCO (ARENA DE SALTO)',
+            subtituloEtapa:
+              totalAtletasProva > 0
+                ? `${totalAtletasProva} atleta(s) na prova • 3 saltos oficiais por atleta (prevalece a melhor marca válida)`
+                : 'Folha em branco para registro na arena • 3 saltos oficiais por atleta (prevalece a melhor marca)',
+            raias: participantesSalto,
+            podio: pr.podio,
+          });
+          const pFim = doc.getNumberOfPages();
+          totalFolhas += pFim - pIni + 1;
+          for (let p = pIni; p <= pFim; p++) {
+            contextosPorPagina[p] = `Atletismo • ${bloco.categoria} ${bloco.sexo} • Salto em Distância`;
+          }
+        } else if (faseInicial.tipo === 'FINAL' || qtdBateriasIni <= 1 || !provaEmRaias) {
+          // Caso A: Final Direta (1 bateria única ou prova sem raias)
           doc.addPage();
           const pIni = doc.getNumberOfPages();
           paginaInicialProva = pIni;
@@ -3319,24 +3735,34 @@ export class SumulaChamadaService {
             nome: 'Final Direta',
             raias: [],
           };
+          const raiasFolha =
+            serieUnica.raias.length > 0
+              ? serieUnica.raias
+              : Array.from({ length: provaEmRaias ? maxRaias : 10 }, (_, idx) => ({ raia: idx + 1 }));
           this.desenharFolhaPistaAtletismo(doc, {
             categoria: bloco.categoria,
             sexo: bloco.sexo,
-            prova: pr.prova,
+            prova: provaLabel,
             dataEvento,
-            etapaTitulo: 'FINAL DIRETA — BATERIA ÚNICA (DISPUTA DE MEDALHAS)',
-            subtituloEtapa: provaEmRaias
-              ? `${totalAtletasProva} atleta(s) na prova • Definição direta do pódio (1º, 2º e 3º lugar)`
-              : `${totalAtletasProva} atleta(s) na prova • Ordem única de disputa e apuração final de marcas`,
+            etapaTitulo:
+              totalAtletasProva > 0
+                ? 'FINAL DIRETA — BATERIA ÚNICA (DISPUTA DE MEDALHAS)'
+                : 'FOLHA EM BRANCO — DISPUTA DE PISTA',
+            subtituloEtapa:
+              totalAtletasProva === 0
+                ? 'Folha em branco para preenchimento manual na pista'
+                : provaEmRaias
+                ? `${totalAtletasProva} atleta(s) na prova • Definição direta do pódio (1º, 2º e 3º lugar)`
+                : `${totalAtletasProva} atleta(s) na prova • Ordem única de disputa e apuração final de marcas`,
             tipoFolha: 'FINAL_DIRETA',
             provaEmRaias,
-            raias: serieUnica.raias,
+            raias: raiasFolha,
             podio: pr.podio,
           });
           const pFim = doc.getNumberOfPages();
           totalFolhas += pFim - pIni + 1;
           for (let p = pIni; p <= pFim; p++) {
-            contextosPorPagina[p] = `Atletismo • ${bloco.categoria} ${bloco.sexo} • ${pr.prova} (Final Direta)`;
+            contextosPorPagina[p] = `Atletismo • ${bloco.categoria} ${bloco.sexo} • ${provaLabel} (Final Direta)`;
           }
         } else {
           // Caso B/C: 2 ou mais baterias -> Folha por Bateria + Folha em Branco Próxima Etapa (se 3+ bat.) + Folha Final & Pódio!
@@ -3437,27 +3863,28 @@ export class SumulaChamadaService {
           }
         }
 
-        const estruturaResumo =
-          faseInicial.tipo === 'FINAL' || qtdBateriasIni <= 1 || !provaEmRaias
-            ? 'Final Direta'
-            : qtdBateriasIni === 2
-            ? '2 Bat. → Final'
-            : `${qtdBateriasIni} Bat. → Semi → Final`;
+        const estruturaResumo = ehSalto
+          ? 'Salto (3 Tent.)'
+          : faseInicial.tipo === 'FINAL' || qtdBateriasIni <= 1 || !provaEmRaias
+          ? 'Final Direta'
+          : qtdBateriasIni === 2
+          ? '2 Bat. → Final'
+          : `${qtdBateriasIni} Bat. → Semi → Final`;
 
         indiceProvas.push({
           num: seqProva,
           categoria: bloco.categoria,
           sexo: bloco.sexo,
-          prova: pr.prova,
+          prova: provaLabel,
           totalAtletas: totalAtletasProva,
-          totalBaterias: qtdBateriasIni,
+          totalBaterias: ehSalto ? 1 : qtdBateriasIni,
           estruturaLabel: estruturaResumo,
           paginaInicial: paginaInicialProva,
         });
       }
     }
 
-    // 3. Preencher Índice do Caderno de Pista
+    // 3. Preencher Índice do Caderno de Pista & Salto
     const pageWidth = doc.internal.pageSize.getWidth();
     const margin = 10;
     const contentWidth = pageWidth - margin * 2;
@@ -3473,8 +3900,8 @@ export class SumulaChamadaService {
 
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(12.5);
-      doc.text('JEGDS 2026 • CADERNO DE PISTA & RAIAS — ATLETISMO', pageWidth / 2, y + 8.5, { align: 'center' });
+      doc.setFontSize(12.2);
+      doc.text('JEGDS 2026 • CADERNO OFICIAL DE PISTA & SALTO — ATLETISMO', pageWidth / 2, y + 8.5, { align: 'center' });
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.8);
@@ -3492,7 +3919,7 @@ export class SumulaChamadaService {
       const etapaExtra = (params.tituloEtapaPersonalizado || '').trim();
       const subLinhaHeader = etapaExtra
         ? `${etapaExtra.toUpperCase()}  •  CATEGORIAS: ${categoriasIncluidasLabels}`
-        : `CATEGORIAS: ${categoriasIncluidasLabels}  •  RAIAS + PRÓXIMA ETAPA + FINAL NA SÚMULA`;
+        : `CATEGORIAS: ${categoriasIncluidasLabels}  •  PISTA, RAIAS, SALTO EM DISTÂNCIA & FINAIS`;
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.1);
@@ -3541,11 +3968,11 @@ export class SumulaChamadaService {
 
       const idxCols = [
         { label: 'Nº', x: margin + 0, w: 9, align: 'center' as const },
-        { label: 'CATEGORIA & NAIPE', x: margin + 9, w: 58, align: 'left' as const },
-        { label: 'PROVA', x: margin + 67, w: 28, align: 'left' as const },
-        { label: 'ATLETAS', x: margin + 95, w: 18, align: 'center' as const },
-        { label: 'BATERIAS', x: margin + 113, w: 18, align: 'center' as const },
-        { label: 'FLUXO NA SÚMULA', x: margin + 131, w: 41, align: 'center' as const },
+        { label: 'CATEGORIA & NAIPE', x: margin + 9, w: 54, align: 'left' as const },
+        { label: 'PROVA', x: margin + 63, w: 34, align: 'left' as const },
+        { label: 'ATLETAS', x: margin + 97, w: 17, align: 'center' as const },
+        { label: 'BATERIAS', x: margin + 114, w: 18, align: 'center' as const },
+        { label: 'FLUXO NA SÚMULA', x: margin + 132, w: 40, align: 'center' as const },
         { label: 'PÁG.', x: margin + 172, w: 18, align: 'center' as const },
       ];
 
@@ -3626,7 +4053,7 @@ export class SumulaChamadaService {
       ? `CADERNO_PISTA_ATLETISMO_${sufixoSlug}_JEGDS2026.pdf`
       : 'CADERNO_PISTA_RAIAS_ATLETISMO_JEGDS2026.pdf';
 
-    aplicarRodapePaginado(doc, 'JEGDS 2026 • Caderno Oficial de Pista & Raias — Atletismo', contextosPorPagina);
+    aplicarRodapePaginado(doc, 'JEGDS 2026 • Caderno Oficial de Pista & Salto — Atletismo', contextosPorPagina);
     abrirPdfNovaGuia(doc, nomeArquivoFinal);
   }
 }

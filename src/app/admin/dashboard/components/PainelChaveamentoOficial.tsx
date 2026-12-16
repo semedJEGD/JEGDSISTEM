@@ -1190,6 +1190,7 @@ export function PainelChaveamentoOficial({
       maxRaias: opcoes?.maxRaias || Number(raiasAtletismo) || 5,
       filtroPares: opcoes?.filtroPares,
       provasFiltro: opcoes?.provasFiltro,
+      incluirProvasSemInscritos: opcoes?.incluirProvasSemInscritos,
       tituloEtapaPersonalizado: opcoes?.tituloEtapaPersonalizado,
     });
   };
@@ -1333,7 +1334,7 @@ export function PainelChaveamentoOficial({
             title="Escolher categorias, naipes e provas para gerar o Caderno Oficial de Pista do Atletismo separado por etapa"
           >
             <Printer className="w-4 h-4 text-amber-400" />
-            <span>Súmulas de Pista (Atletismo)</span>
+            <span>Súmulas de Pista & Salto (Atletismo)</span>
           </button>
 
           <button

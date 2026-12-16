@@ -28,6 +28,7 @@ import { JegdsRulesService } from '@/services/jegds-rules';
 import { PainelChaveamentoOficial } from './PainelChaveamentoOficial';
 import { LancadorPodioJornalistico } from './LancadorPodioJornalistico';
 import { CerimoniaPremiacaoPainel } from './CerimoniaPremiacaoPainel';
+import { compararMedalhasOficial } from '@/lib/premiacao-cerimonia';
 import {
   EventosBundle,
   PartidaEventoItem,
@@ -2271,7 +2272,7 @@ export function AbaEventosCompeticao({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {bundle.medalhas
+                    {[...bundle.medalhas]
                       .filter((m) => {
                         const t = buscaMedAdmin.trim().toLowerCase();
                         if (!t) return true;
@@ -2280,6 +2281,7 @@ export function AbaEventosCompeticao({
                           .toLowerCase()
                           .includes(t);
                       })
+                      .sort(compararMedalhasOficial)
                       .map((m) => {
                         const emEdicao = editMedId === m.id;
                         const medalIcon = m.tipo === 'OURO' ? '🥇' : m.tipo === 'PRATA' ? '🥈' : '🥉';

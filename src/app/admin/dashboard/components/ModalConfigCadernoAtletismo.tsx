@@ -5,11 +5,13 @@ import { CheckCircle2, ClipboardList, Layers, Printer, X } from 'lucide-react';
 import { Atleta, InscricaoEquipe } from '@/types/jegd';
 import { ChaveamentoEventoItem } from '@/types/eventos';
 import { JegdsRulesService } from '@/services/jegds-rules';
+import { canonizarProvaAtletismo } from '@/lib/chaveamento-service';
 
 export interface OpcoesCadernoAtletismo {
   filtroPares: string[]; // Ex: ["PRE_MIRIM__MASCULINO", "MIRIM__FEMININO"]
   provasFiltro: string[]; // Vazio = todas as provas
   maxRaias: number;
+  incluirProvasSemInscritos?: boolean;
   tituloEtapaPersonalizado?: string;
 }
 
@@ -37,8 +39,10 @@ const PROVAS_OPCOES = [
   { id: '200m', label: '200m' },
   { id: '400m', label: '400m' },
   { id: '1000m', label: '1000m' },
-  { id: 'salto', label: 'Salto' },
+  { id: 'salto', label: 'Salto em Distância' },
 ] as const;
+
+const CATEGORIAS_COM_SALTO = ['INFANTIL', 'INFANTO', 'JUNIOR'] as const;
 
 export function ModalConfigCadernoAtletismo({
   aberto,
@@ -54,6 +58,7 @@ export function ModalConfigCadernoAtletismo({
     PROVAS_OPCOES.map((p) => p.id)
   );
   const [maxRaias, setMaxRaias] = useState<number>(raiasPadrao);
+  const [incluirProvasSemInscritos, setIncluirProvasSemInscritos] = useState<boolean>(true);
   const [tituloEtapa, setTituloEtapa] = useState<string>('');
   const [gerando, setGerando] = useState(false);
   const [ultimoGerado, setUltimoGerado] = useState<string | null>(null);
@@ -114,6 +119,43 @@ export function ModalConfigCadernoAtletismo({
     return mapa;
   }, [atletas, inscricoes, chaveamentosAtletismo]);
 
+  const contagemPorProva = useMemo(() => {
+    const mapa = new Map<string, Set<string>>();
+    PROVAS_OPCOES.forEach((p) => mapa.set(p.id, new Set()));
+
+    const addProvaAtleta = (atlId: string, provas: string[] = []) => {
+      if (!atlId) return;
+      provas.forEach((pr) => {
+        const canon = canonizarProvaAtletismo(pr);
+        if (canon && mapa.has(canon)) {
+          mapa.get(canon)!.add(atlId);
+        }
+      });
+    };
+
+    inscricoes
+      .filter((i) => (i.modalidadeCodigo || '').toLowerCase().includes('atletismo'))
+      .forEach((insc) => {
+        (insc.atletaIds || []).forEach((atlId) => {
+          addProvaAtleta(atlId, insc.provasPorAtleta?.[atlId] || []);
+        });
+      });
+
+    atletas.forEach((atl) => {
+      const modAtl = (atl.modalidadesInscritas || []).find((m) =>
+        (m.modalidadeCodigo || '').toLowerCase().includes('atletismo')
+      );
+      if (!modAtl) return;
+      addProvaAtleta(atl.id, modAtl.provas || []);
+    });
+
+    const out: Record<string, number> = {};
+    mapa.forEach((setIds, k) => {
+      out[k] = setIds.size;
+    });
+    return out;
+  }, [atletas, inscricoes]);
+
   const todosParesDisponiveis = useMemo(() => {
     const lista: string[] = [];
     CATEGORIAS_ORDEM.forEach((cat) => {
@@ -137,6 +179,7 @@ export function ModalConfigCadernoAtletismo({
       );
       setProvasSelecionadas(PROVAS_OPCOES.map((p) => p.id));
       setMaxRaias(raiasPadrao || 5);
+      setIncluirProvasSemInscritos(true);
       setUltimoGerado(null);
     }
   }, [aberto, todosParesDisponiveis, raiasPadrao]);
@@ -165,6 +208,15 @@ export function ModalConfigCadernoAtletismo({
     setTituloEtapa(`Categoria ${label}`);
   };
 
+  const selecionarSomenteSalto = () => {
+    setUltimoGerado(null);
+    const paresSalto = CATEGORIAS_COM_SALTO.flatMap((cat) => [`${cat}__MASCULINO`, `${cat}__FEMININO`]);
+    setParesSelecionados(paresSalto);
+    setProvasSelecionadas(['salto']);
+    setIncluirProvasSemInscritos(true);
+    setTituloEtapa('Salto em Distância');
+  };
+
   const selecionarPorNaipe = (sexo?: 'MASCULINO' | 'FEMININO') => {
     setUltimoGerado(null);
     const base =
@@ -173,6 +225,7 @@ export function ModalConfigCadernoAtletismo({
         : CATEGORIAS_ORDEM.flatMap((c) => [`${c.id}__MASCULINO`, `${c.id}__FEMININO`]);
     if (!sexo) {
       setParesSelecionados(base);
+      setProvasSelecionadas(PROVAS_OPCOES.map((p) => p.id));
       setTituloEtapa('');
     } else {
       setParesSelecionados(base.filter((k) => k.endsWith(`__${sexo}`)));
@@ -196,6 +249,7 @@ export function ModalConfigCadernoAtletismo({
         filtroPares: paresSelecionados,
         provasFiltro: todasProvasMarcadas ? [] : provasSelecionadas,
         maxRaias: Number(maxRaias) || 5,
+        incluirProvasSemInscritos,
         tituloEtapaPersonalizado: tituloEtapa.trim() || undefined,
       });
       setUltimoGerado(
@@ -223,10 +277,10 @@ export function ModalConfigCadernoAtletismo({
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-black tracking-tight">
-                Montar Caderno de Pista / Atletismo por Etapa
+                Montar Caderno de Pista & Salto / Atletismo por Etapa
               </h3>
               <p className="text-[11px] text-slate-300">
-                Escolha apenas as categorias, naipes e provas que vão competir nesta etapa.
+                Escolha categorias, naipes e provas (corridas de pista e Salto em Distância) desta etapa.
               </p>
             </div>
           </div>
@@ -278,6 +332,13 @@ export function ModalConfigCadernoAtletismo({
                   className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 text-[11px] font-bold text-rose-800 cursor-pointer"
                 >
                   Só Feminino
+                </button>
+                <button
+                  type="button"
+                  onClick={selecionarSomenteSalto}
+                  className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 hover:bg-amber-100 text-[11px] font-bold text-amber-900 cursor-pointer"
+                >
+                  Só Salto em Distância
                 </button>
               </div>
             </div>
@@ -380,22 +441,44 @@ export function ModalConfigCadernoAtletismo({
               <div className="flex flex-wrap gap-1.5">
                 {PROVAS_OPCOES.map((pr) => {
                   const ativo = provasSelecionadas.includes(pr.id);
+                  const qtdProva = contagemPorProva[pr.id] ?? 0;
                   return (
                     <button
                       key={pr.id}
                       type="button"
                       onClick={() => toggleProva(pr.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors flex items-center gap-1.5 ${
                         ativo
                           ? 'bg-[#0F2540] border-[#0F2540] text-white'
                           : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100'
                       }`}
                     >
-                      {pr.label}
+                      <span>{pr.label}</span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full tabular-nums ${
+                          ativo ? 'bg-white/20 text-amber-200' : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {qtdProva}
+                      </span>
                     </button>
                   );
                 })}
               </div>
+              <label className="pt-1.5 flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={incluirProvasSemInscritos}
+                  onChange={(e) => {
+                    setUltimoGerado(null);
+                    setIncluirProvasSemInscritos(e.target.checked);
+                  }}
+                  className="w-3.5 h-3.5 accent-[#00A878] cursor-pointer shrink-0"
+                />
+                <span>
+                  Incluir súmula em branco para provas permitidas sem inscritos (ex.: Salto em Infantil/Infanto/Júnior)
+                </span>
+              </label>
             </div>
 
             <div className="md:col-span-4 space-y-1">
@@ -440,7 +523,7 @@ export function ModalConfigCadernoAtletismo({
         {/* Rodapé */}
         <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-slate-500">
-            Modelo oficial preservado: Índice + Baterias/Raias + Próxima Etapa + Grande Final.
+            Modelo oficial: Índice + Baterias/Raias + Salto (3 Tentativas) + Próxima Etapa + Grande Final.
           </span>
           <div className="flex items-center gap-2">
             <button

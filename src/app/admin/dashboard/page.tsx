@@ -835,6 +835,7 @@ export default function AdminDashboardPage() {
       maxRaias: opcoes?.maxRaias || 5,
       filtroPares: opcoes?.filtroPares,
       provasFiltro: opcoes?.provasFiltro,
+      incluirProvasSemInscritos: opcoes?.incluirProvasSemInscritos,
       tituloEtapaPersonalizado: opcoes?.tituloEtapaPersonalizado,
     });
   };

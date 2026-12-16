@@ -1,12 +1,13 @@
 import type { PrismaClient } from '@prisma/client';
-import type {
-  EstruturaXadrez,
-  FaseAtletismo,
-  GrupoChaveamento,
-  ParticipanteChaveamento,
-  ProvaAtletismoBalizamento,
-  RaiaAtletismo,
-  SerieAtletismo,
+import {
+  canonizarProvaAtletismo,
+  type EstruturaXadrez,
+  type FaseAtletismo,
+  type GrupoChaveamento,
+  type ParticipanteChaveamento,
+  type ProvaAtletismoBalizamento,
+  type RaiaAtletismo,
+  type SerieAtletismo,
 } from './chaveamento-service';
 
 export interface InfoAtletaRaia {
@@ -390,7 +391,7 @@ export async function sincronizarAtletaEmChaveamentosAtletismo(
 
   const provasSet =
     params.provasAtletismo !== null
-      ? new Set(params.provasAtletismo.map(normalizarTextoSimples).filter(Boolean))
+      ? new Set(params.provasAtletismo.map(canonizarProvaAtletismo).filter(Boolean))
       : null;
 
   let atualizados = 0;
@@ -415,7 +416,7 @@ export async function sincronizarAtletaEmChaveamentosAtletismo(
         if (provasSet.size === 0) {
           return normalizarTextoSimples(provaNome).includes('prova geral');
         }
-        return provasSet.has(normalizarTextoSimples(provaNome));
+        return provasSet.has(canonizarProvaAtletismo(provaNome));
       }
     );
 

@@ -42,8 +42,8 @@ import {
   parsePodioConteudo,
 } from '@/components/eventos/CardPodioJornalistico';
 import {
+  carregarFilaCerimoniaPreferida,
   construirFilaPodiosCerimonia,
-  mesclarFilaCerimoniaComBanco,
   PodioCerimoniaItem,
 } from '@/lib/premiacao-cerimonia';
 import { ApresentacaoPremiacaoOverlay } from '@/app/admin/dashboard/components/ApresentacaoPremiacaoOverlay';
@@ -484,21 +484,8 @@ export default function TelaoEventosPage() {
 
   const abrirCerimoniaPremiacao = useCallback(() => {
     const baseBanco = construirFilaPodiosCerimonia(bundle.medalhas);
-    if (typeof window !== 'undefined') {
-      try {
-        const key = `jegds_cerimonia_fila_v1_${municipioId || 'default'}`;
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setFilaPremiacao(mesclarFilaCerimoniaComBanco(parsed, baseBanco));
-            setModoPremiacaoAtivo(true);
-            return;
-          }
-        }
-      } catch {}
-    }
-    setFilaPremiacao(baseBanco);
+    const carregado = carregarFilaCerimoniaPreferida(municipioId, baseBanco);
+    setFilaPremiacao(carregado.itens);
     setModoPremiacaoAtivo(true);
   }, [bundle.medalhas, municipioId]);
 

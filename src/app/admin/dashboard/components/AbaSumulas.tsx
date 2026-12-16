@@ -792,8 +792,8 @@ export function AbaSumulas({
                           <ClipboardList className="w-3.5 h-3.5 text-amber-400" />
                           <span>
                             {gerandoId === 'pista-atletismo'
-                              ? 'Gerando Caderno de Pista...'
-                              : 'Caderno de Pista / Escolher Etapas'}
+                              ? 'Gerando Caderno de Pista & Salto...'
+                              : 'Caderno de Pista & Salto / Etapas'}
                           </span>
                         </button>
                       )}

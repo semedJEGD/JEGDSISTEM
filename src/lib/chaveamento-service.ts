@@ -2268,10 +2268,43 @@ export function ordenarFasesPorArvoreMataMata<
 
 const ORDEM_RAIAS_OLIMPICA_5 = [3, 2, 4, 1, 5];
 
+/**
+ * Normaliza o identificador canônico de uma prova de Atletismo
+ * (ex: "Salto em Distância", "salto ", "SALTO" -> "salto"; "1.000m" -> "1000m").
+ */
+export function canonizarProvaAtletismo(prova: string): string {
+  const norm = (prova || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  if (!norm) return '';
+  if (norm.includes('salto')) return 'salto';
+  if (norm.includes('1000') || norm.includes('1.000')) return '1000m';
+  return norm.replace(/\s+/g, '');
+}
+
+/**
+ * Indica se a prova de Atletismo é Salto em Distância (prova de campo com tentativas).
+ */
+export function isProvaSaltoAtletismo(prova: string): boolean {
+  return canonizarProvaAtletismo(prova) === 'salto';
+}
+
+/**
+ * Formata o nome de exibição oficial de uma prova de Atletismo para súmulas e índices.
+ */
+export function formatarNomeProvaAtletismo(prova: string): string {
+  const canon = canonizarProvaAtletismo(prova);
+  if (canon === 'salto') return 'Salto em Distância';
+  if (canon === '1000m') return '1000m';
+  return (prova || '').trim() || 'Prova Geral';
+}
+
 export function isProvaEmRaiasAtletismo(prova: string): boolean {
-  const norm = (prova || '').toLowerCase().trim();
-  if (!norm) return true;
-  if (norm.includes('salto') || norm.includes('1000m') || norm.includes('1.000')) {
+  const canon = canonizarProvaAtletismo(prova);
+  if (!canon) return true;
+  if (canon === 'salto' || canon === '1000m') {
     return false;
   }
   return true;
@@ -2455,22 +2488,33 @@ export function gerarBalizamentoAtletismo(params: {
   maxRaiasPorSerie?: number;
 }): ProvaAtletismoBalizamento[] {
   const maxRaias = params.maxRaiasPorSerie || 5;
-  const porProva = new Map<string, ParticipanteChaveamento[]>();
+  const porProva = new Map<string, { label: string; atletas: ParticipanteChaveamento[]; seen: Set<string> }>();
 
   for (const p of params.participantes) {
     const provas = p.provas && p.provas.length > 0 ? p.provas : ['Prova Geral (não especificada)'];
-    for (const prova of provas) {
-      if (!porProva.has(prova)) porProva.set(prova, []);
-      porProva.get(prova)!.push(p);
+    for (const provaRaw of provas) {
+      const provaLimpa = (provaRaw || '').trim();
+      if (!provaLimpa) continue;
+      const key = canonizarProvaAtletismo(provaLimpa) || provaLimpa;
+      if (!porProva.has(key)) {
+        const label = key === 'salto' ? 'salto' : provaLimpa;
+        porProva.set(key, { label, atletas: [], seen: new Set() });
+      }
+      const grupo = porProva.get(key)!;
+      if (!grupo.seen.has(p.id)) {
+        grupo.seen.add(p.id);
+        grupo.atletas.push(p);
+      }
     }
   }
 
   const resultado: ProvaAtletismoBalizamento[] = [];
-  const provasOrdenadas = Array.from(porProva.keys()).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const gruposOrdenados = Array.from(porProva.values()).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
 
-  for (const prova of provasOrdenadas) {
+  for (const grupo of gruposOrdenados) {
+    const prova = grupo.label;
     const provaEmRaias = isProvaEmRaiasAtletismo(prova);
-    const inscritos = embaralharComSeed(porProva.get(prova)!, `${params.seed}__${prova}`).map((atl) => ({
+    const inscritos = embaralharComSeed(grupo.atletas, `${params.seed}__${prova}`).map((atl) => ({
       atletaId: atl.id,
       atletaNome: atl.nome,
       escolaId: atl.escolaId,

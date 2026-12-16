@@ -46,6 +46,7 @@ import {
   parsePodioConteudo,
 } from '@/components/eventos/CardPodioJornalistico';
 import { PainelTabelasChaveamentoPublico } from '@/components/eventos/PainelTabelasChaveamentoPublico';
+import { compararMedalhasOficial } from '@/lib/premiacao-cerimonia';
 
 type AbaPublica = 'COBERTURA' | 'ATLETAS_DIA' | 'JOGOS' | 'TABELAS' | 'ARTILHARIA' | 'MEDALHAS';
 
@@ -234,7 +235,6 @@ export default function EventosDoDiaPage() {
   }, [bundle.medalhas]);
 
   const medalhasNominaisFiltradas = useMemo(() => {
-    const ordemTipo: Record<string, number> = { OURO: 1, PRATA: 2, BRONZE: 3 };
     const termo = buscaMedalha.trim().toLowerCase();
 
     return [...bundle.medalhas]
@@ -257,13 +257,7 @@ export default function EventosDoDiaPage() {
         }
         return true;
       })
-      .sort((a, b) => {
-        const diffTipo = (ordemTipo[(a.tipo || '').toUpperCase()] ?? 9) - (ordemTipo[(b.tipo || '').toUpperCase()] ?? 9);
-        if (diffTipo !== 0) return diffTipo;
-        const diffMod = (a.modalidadeNome || '').localeCompare(b.modalidadeNome || '', 'pt-BR');
-        if (diffMod !== 0) return diffMod;
-        return (a.atletaNome || a.escolaNome).localeCompare(b.atletaNome || b.escolaNome, 'pt-BR');
-      });
+      .sort(compararMedalhasOficial);
   }, [bundle.medalhas, buscaMedalha, filtroMedEscola, filtroMedMod, filtroMedTipo]);
 
   const avisosAtivos = useMemo(
